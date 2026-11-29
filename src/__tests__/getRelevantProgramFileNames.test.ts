@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { API } from "typescript/async";
@@ -21,7 +21,7 @@ async function withProject(
   files: Record<string, string>,
   setup: ProjectSetupFn = noOpSetup,
 ): Promise<IProjectFilesResult> {
-  const root = await mkdtemp(path.join(tmpdir(), "ts-unused-relevant-"));
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "ts-unused-relevant-")));
   try {
     const configPath = path.join(root, "tsconfig.json");
     await writeFile(
