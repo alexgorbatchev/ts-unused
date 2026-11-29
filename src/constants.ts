@@ -20,6 +20,12 @@ export const RULE_NAME = Object.freeze({
   STORY_ONLY_USAGE: "storyOnlyUsage",
 });
 
+export const DUPLICATE_TYPES_SCOPE = Object.freeze({
+  AUTO: "auto",
+  PACKAGE: "package",
+  PROJECT: "project",
+});
+
 export const COMMENT_KIND = Object.freeze({
   TODO: "todo",
   IGNORE: "ignore",

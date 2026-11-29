@@ -1,5 +1,13 @@
 import type { Node, PropertyDeclaration, PropertySignatureDeclaration } from "typescript/ast";
-import { COMMENT_KIND, EXPORT_KIND, RULE_NAME, RULE_SEVERITY, SEVERITY, USAGE_SOURCE } from "./constants.js";
+import {
+  COMMENT_KIND,
+  DUPLICATE_TYPES_SCOPE,
+  EXPORT_KIND,
+  RULE_NAME,
+  RULE_SEVERITY,
+  SEVERITY,
+  USAGE_SOURCE,
+} from "./constants.js";
 
 export interface IPropertyUsageResult {
   isUnusedOrTestOnly: boolean;
@@ -21,6 +29,7 @@ export type PropertyUsageLookup = (property: PropertyNode) => Promise<IPropertyU
 export type Severity = (typeof SEVERITY)[keyof typeof SEVERITY];
 export type RuleSeverity = (typeof RULE_SEVERITY)[keyof typeof RULE_SEVERITY];
 export type RuleName = (typeof RULE_NAME)[keyof typeof RULE_NAME];
+export type DuplicateTypesScope = (typeof DUPLICATE_TYPES_SCOPE)[keyof typeof DUPLICATE_TYPES_SCOPE];
 export type CommentKind = (typeof COMMENT_KIND)[keyof typeof COMMENT_KIND];
 export type ExportKind = (typeof EXPORT_KIND)[keyof typeof EXPORT_KIND];
 /** Where a reference comes from: production code, a Storybook story file, or a test file. */

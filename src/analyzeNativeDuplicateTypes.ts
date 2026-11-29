@@ -19,6 +19,7 @@ import {
 } from "typescript/ast";
 import { type Project, type Type, SymbolFlags } from "typescript/async";
 import { SEVERITY } from "./constants.js";
+import type { DuplicateTypeScopeFn } from "./createDuplicateTypeScope.js";
 import { NativeTypeComparison } from "./NativeTypeComparison.js";
 import { matchesPattern } from "./patternMatcher.js";
 import type { IDuplicateTypeResult, ITypeLocation } from "./types.js";
@@ -192,6 +193,7 @@ export async function analyzeNativeDuplicateTypes(
   files: string[],
   tsConfigDir: string,
   ignoreTypes: string[],
+  scopeOf: DuplicateTypeScopeFn,
   targetFilePath?: string,
 ): Promise<IDuplicateTypeResult[]> {
   const buckets = new Map<string, ICandidate[][]>();
@@ -206,7 +208,8 @@ export async function analyzeNativeDuplicateTypes(
     const types = await project.checker.getTypeAtLocation(declarations.map(({ name }) => name));
     for (const [index, declaration] of declarations.entries()) {
       const candidate = { declaration, type: types[index]!, location: getLocation(declaration, tsConfigDir) };
-      const key = await getBucketKey(candidate);
+      // Declarations in different scopes never share a bucket, so they are never compared
+      const key = JSON.stringify([scopeOf(file), await getBucketKey(candidate)]);
       const groups = buckets.get(key) ?? [];
       let matching = false;
       for (const group of groups) {

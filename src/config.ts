@@ -1,6 +1,6 @@
-import { RULE_NAME, RULE_SEVERITY, SEVERITY } from "./constants.js";
-import type { RuleName, RuleSeverity } from "./types.js";
-export type { RuleName, RuleSeverity } from "./types.js";
+import { DUPLICATE_TYPES_SCOPE, RULE_NAME, RULE_SEVERITY, SEVERITY } from "./constants.js";
+import type { DuplicateTypesScope, RuleName, RuleSeverity } from "./types.js";
+export type { DuplicateTypesScope, RuleName, RuleSeverity } from "./types.js";
 
 /**
  * Configuration options for ts-unused analysis.
@@ -104,6 +104,17 @@ export interface IUnusedConfig {
   analyzeDuplicateTypes?: boolean;
 
   /**
+   * Which declarations duplicate-type analysis compares with each other.
+   * - `"package"`: only declarations in the same package, the nearest directory with a package.json.
+   * - `"project"`: every declaration in the analyzed project.
+   * - `"auto"`: `"package"` when the tsconfig directory is a workspace root (its package.json declares
+   *   `workspaces`, or it contains pnpm-workspace.yaml), otherwise `"project"`.
+   *
+   * @default "auto"
+   */
+  duplicateTypesScope?: DuplicateTypesScope;
+
+  /**
    * Whether to detect completely unused files.
    *
    * @default true
@@ -154,6 +165,7 @@ export const defaultConfig: Required<IUnusedConfig> = {
   analyzeExports: true,
   analyzeNeverReturnedTypes: true,
   analyzeDuplicateTypes: true,
+  duplicateTypesScope: DUPLICATE_TYPES_SCOPE.AUTO,
   detectUnusedFiles: true,
   packageMode: false,
   packageEntryPointSources: {},
@@ -239,6 +251,12 @@ export function mergeConfig(userConfig: IUnusedConfig): Required<IUnusedConfig> 
     if (Object.keys(sources).length > 0 && !userConfig.packageMode) {
       throw new Error("packageEntryPointSources requires packageMode: true.");
     }
+  }
+  const scopes: readonly unknown[] = Object.values(DUPLICATE_TYPES_SCOPE);
+  if (userConfig.duplicateTypesScope !== undefined && !scopes.includes(userConfig.duplicateTypesScope)) {
+    throw new Error(
+      `Invalid duplicateTypesScope: ${String(userConfig.duplicateTypesScope)}. Expected ${scopes.join(", ")}.`,
+    );
   }
   const severities: readonly string[] = Object.values(RULE_SEVERITY);
   const ruleNames: readonly string[] = Object.values(RULE_NAME);

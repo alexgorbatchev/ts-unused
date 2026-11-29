@@ -8,6 +8,7 @@ import { analyzeNativeDuplicateTypes } from "./analyzeNativeDuplicateTypes.js";
 import { analyzeProperties } from "./analyzeProperties.js";
 import { checkExportUsage } from "./checkExportUsage.js";
 import { createIsCsfExport } from "./createIsCsfExport.js";
+import { createDuplicateTypeScope } from "./createDuplicateTypeScope.js";
 import { collectNativePublicApiDeclarations } from "./collectNativePublicApiDeclarations.js";
 import { mergeConfig, type IUnusedConfig } from "./config.js";
 import { applyRuleSeverities } from "./applyRuleSeverities.js";
@@ -241,6 +242,7 @@ export async function analyzeSnapshot(
         filesToAnalyze.filter((source) => !emitted.has(source)).map((source) => source.fileName),
         tsConfigDir,
         config.ignoreTypes,
+        createDuplicateTypeScope(tsConfigDir, config.duplicateTypesScope),
         target,
       );
     }

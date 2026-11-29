@@ -186,6 +186,9 @@ export default defineConfig({
   analyzeDuplicateTypes: true,
   detectUnusedFiles: true,
 
+  // Compare duplicate types within each workspace package or across the whole project (auto | package | project)
+  duplicateTypesScope: "auto",
+
   // Choose which rules fail checks (off | info | warning | error)
   rules: {
     unusedExports: "error",
@@ -219,6 +222,7 @@ export default defineConfig({
 | `analyzeProperties`         | `boolean`  | `true`                                                                                  | Enable/disable unused property detection                                  |
 | `analyzeNeverReturnedTypes` | `boolean`  | `true`                                                                                  | Enable/disable never-returned type detection                              |
 | `analyzeDuplicateTypes`     | `boolean`  | `true`                                                                                  | Enable/disable duplicate-type detection                                   |
+| `duplicateTypesScope`       | `"auto" \| "package" \| "project"` | `"auto"`                                                        | Which declarations duplicate-type detection compares: within each workspace package, or across the whole project (see [Workspaces and monorepos](#workspaces-and-monorepos)) |
 | `detectUnusedFiles`         | `boolean`  | `true`                                                                                  | Enable/disable completely unused file detection                           |
 | `packageMode`               | `boolean`  | `false`                                                                                 | Treat exports reachable from package entry points, and properties of public API types, as used (for libraries) |
 | `packageEntryPointSources` | `Record<string, string>` | `{}` | Map package entry targets to source entry files when bundlers rename outputs; requires `packageMode` |
@@ -228,7 +232,7 @@ export default defineConfig({
 
 Each rule accepts `"off"`, `"info"`, `"warning"`, or `"error"`. `off` suppresses its findings. `check` exits with code 1 when any enabled rule reports an error, including duplicate types. Warnings and info do not fail checks.
 
-Plain string keys and severity values are fully supported and type-checked, as shown above. Constants are optional: the package exports `RULE_NAME`, `RULE_SEVERITY`, `SEVERITY`, `COMMENT_KIND`, and `EXPORT_KIND` as frozen constant objects for configuration and API consumers. `RuleName`, `RuleSeverity`, `Severity`, `CommentKind`, and `ExportKind` are derived from their corresponding constant values.
+Plain string keys and severity values are fully supported and type-checked, as shown above. Constants are optional: the package exports `RULE_NAME`, `RULE_SEVERITY`, `SEVERITY`, `COMMENT_KIND`, `EXPORT_KIND`, and `DUPLICATE_TYPES_SCOPE` as frozen constant objects for configuration and API consumers. `RuleName`, `RuleSeverity`, `Severity`, `CommentKind`, `ExportKind`, and `DuplicateTypesScope` are derived from their corresponding constant values.
 
 | Rule | Default behavior |
 | :--- | :--- |
@@ -753,6 +757,16 @@ Declaration files emitted from the project's own sources are excluded from the c
 
 Use `ignoreTypes` for intentionally distinct domain names, or disable this analysis with `analyzeDuplicateTypes: false`. Duplicate findings do not change unused-property results. The `fix` command does not merge duplicate definitions or rewrite their references.
 
+#### Workspaces and monorepos
+
+A tsconfig at a workspace root often covers independent packages that do not import each other, so structurally identical types in two packages are not duplicates either package can remove. `duplicateTypesScope` selects which declarations are compared:
+
+- `"package"` compares declarations only with others in the same package. A file belongs to the package of its nearest directory containing a `package.json`; files outside every package form one shared scope. Duplicates within a package are still reported.
+- `"project"` compares every declaration in the analyzed project, as earlier versions did.
+- `"auto"` (the default) uses `"package"` when the tsconfig directory is a workspace root and `"project"` otherwise. The directory is a workspace root when its `package.json` declares `workspaces` (an array, or an object with `packages`) or it contains `pnpm-workspace.yaml`.
+
+When checking a single file, the package scope compares it only with the rest of its own package. The other analyses are unaffected by this option.
+
 ### Related Property Usage
 
 The analyzer tracks properties across declarations connected by inheritance or actual value flow. This includes:
@@ -1044,6 +1058,7 @@ import type {
   IUnusedConfig, // Configuration options interface
   RuleName, // Unused-code, duplicate-type, and TODO/ignore rule names
   RuleSeverity, // "off" | "info" | "warning" | "error"
+  DuplicateTypesScope, // "auto" | "package" | "project"
   IAnalyzeProjectOptions, // Options for analyzeProject()
 
   // Utility types
