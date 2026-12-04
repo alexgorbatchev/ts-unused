@@ -38,19 +38,19 @@ A CLI tool that analyzes TypeScript projects to find unused exports and unused p
 
 ### Feature Comparison
 
-| Feature                  | `ts-unused`                                         | [`tsr`](https://github.com/line/tsr)      | [`ts-unused-exports`](https://github.com/pzavolinsky/ts-unused-exports) |
-| :----------------------- | :-------------------------------------------------- | :---------------------------------------- | :---------------------------------------------------------------------- |
-| **Goal**                 | **Report & Analyze**                                | **Remove (Tree-Shake)**                   | **Report**                                                              |
-| **Unused Exports**       | ✅ Detects and reports                              | ✅ Detects and removes                    | ✅ Detects and reports                                                  |
-| **Unused Properties**    | ✅ **Unique:** Checks `interface`/`type` properties | ❌ No property checks                     | ❌ No property checks                                                   |
-| **Never-Returned Types** | ✅ **Unique:** Detects unused union branches        | ❌ Not supported                          | ❌ Not supported                                                        |
-| **Test-Only Usage**      | ✅ **Unique:** Identifies "Used only in tests"      | ⚠️ May delete if not entrypoint           | ❌ No distinction                                                       |
-| **Comment Support**      | ✅ **Unique:** TODOs change severity                | ✅ Skip/Ignore only                       | ✅ Skip/Ignore only                                                     |
-| **Unused Files**         | ✅ Reports completely unused files                  | ✅ Deletes unreachable files              | ✅ Explicit report flag                                                 |
-| **VS Code Integration**  | ✅ **Problem Matcher provided**                     | ❌ Manual setup required                  | ❌ Manual setup / ESLint plugin                                         |
-| **Auto-Fix**             | ✅ Removes unused code safely                       | ✅ **Primary Feature:** Auto-removes code | ❌ Manual removal required                                              |
-| **Accuracy**             | ⭐️ **High** (TypeScript semantic APIs)                      | ⚡️ **Fast** (Custom Graph)                | ⚡️ **Fast** (Custom Parser)                                             |
-| **Entrypoints**          | 🟢 Not required (Global scan)                       | 🔴 **Required** (Reachability graph)      | 🟢 Not required (Global scan)                                           |
+| Feature                  | `ts-unused`                                         | [`tsr`](https://github.com/line/tsr)      | [`ts-unused-exports`](https://github.com/pzavolinsky/ts-unused-exports) | [`fallow`](https://fallow.tools)                         |
+| :----------------------- | :-------------------------------------------------- | :---------------------------------------- | :---------------------------------------------------------------------- | :------------------------------------------------------- |
+| **Goal**                 | **Report & Analyze**                                | **Remove (Tree-Shake)**                   | **Report**                                                              | **Codebase Intelligence** (dead code, health, deps)      |
+| **Unused Exports**       | ✅ Detects and reports                              | ✅ Detects and removes                    | ✅ Detects and reports                                                  | ✅ Detects and reports (+ class/enum members)            |
+| **Unused Properties**    | ✅ **Unique:** Checks `interface`/`type` properties | ❌ No property checks                     | ❌ No property checks                                                   | ❌ No interface/type property checks                     |
+| **Never-Returned Types** | ✅ **Unique:** Detects unused union branches        | ❌ Not supported                          | ❌ Not supported                                                        | ❌ Not supported                                         |
+| **Test-Only Usage**      | ✅ Identifies "Used only in tests"                  | ⚠️ May delete if not entrypoint           | ❌ No distinction                                                       | ✅ Opt-in (`test-only-exports`, values only)             |
+| **Comment Support**      | ✅ **Unique:** TODOs change severity                | ✅ Skip/Ignore only                       | ✅ Skip/Ignore only                                                     | ✅ Skip/Ignore only                                      |
+| **Unused Files**         | ✅ Reports completely unused files                  | ✅ Deletes unreachable files              | ✅ Explicit report flag                                                 | ✅ Reports unreachable files                             |
+| **VS Code Integration**  | ✅ **Problem Matcher provided**                     | ❌ Manual setup required                  | ❌ Manual setup / ESLint plugin                                         | ✅ **VS Code extension & LSP**                           |
+| **Auto-Fix**             | ✅ Removes unused code safely                       | ✅ **Primary Feature:** Auto-removes code | ❌ Manual removal required                                              | ✅ Strips `export`, deps & members (never deletes files) |
+| **Accuracy**             | ⭐️ **High** (TypeScript semantic APIs)              | ⚡️ **Fast** (Custom Graph)                | ⚡️ **Fast** (Custom Parser)                                             | ⚡️ **Very Fast** (Rust/Oxc; opt-in `--type-aware`)       |
+| **Entrypoints**          | 🟢 Not required (Global scan)                       | 🔴 **Required** (Reachability graph)      | 🟢 Not required (Global scan)                                           | 🟡 **Auto-detected** (Reachability graph)                |
 
 ### vs [tsr](https://github.com/line/tsr)
 
@@ -66,6 +66,15 @@ A CLI tool that analyzes TypeScript projects to find unused exports and unused p
 - **Performance**: `ts-unused-exports` uses a custom parser and resolver, making it potentially faster on very large codebases than `ts-unused` (which performs semantic TypeScript analysis).
 - **Accuracy**: `ts-unused` resolves complex re-exports, type inference, and aliases through TypeScript’s compiler and language-service APIs.
 - **Granularity**: `ts-unused` provides deeper analysis for **unused properties** and **test-only usage**, whereas `ts-unused-exports` focuses strictly on exported symbols.
+
+### vs [Fallow](https://fallow.tools)
+
+**Fallow** is a fast, single-binary Rust codebase intelligence tool covering unused code alongside health, duplication, dependency, and architecture analysis.
+
+- **Scope**: Fallow is far broader—beyond unused files, exports, types, and class/enum members, it checks unused/unlisted/misplaced dependencies, complexity hotspots, code-block duplication, circular dependencies, architecture boundaries, and design-system drift, and ships a VS Code extension, LSP (`fallow-lsp`), CI integrations, and an MCP server. `ts-unused` focuses narrowly on dead code and TypeScript types, with a VS Code problem matcher.
+- **Performance & Detection**: Written in Rust on Oxc, Fallow needs no TypeScript compiler or Node.js runtime and is much faster on large codebases (its benchmarks report finding unused code in the 20,558-file Next.js monorepo in 2.95s). It traces reachability from auto-detected entrypoints (`package.json`, scripts, CI files, and 100+ framework plugins), with an opt-in `--type-aware` mode (via a companion package) that uses TypeScript only to filter false positives from candidate findings, never to add new ones. `ts-unused` runs a global scan using TypeScript's compiler and language-service APIs on every run—slower, but semantically resolved by default with no entrypoint setup.
+- **Granularity**: `ts-unused` goes deeper on TypeScript types: it checks unused `interface`/`type` properties, never-returned union branches, duplicate type structures, and `TODO`-driven severity, and reports test-only and story-only usage (exports and properties) by default. Fallow tracks types at the export level (plus class and enum members), detects code-block clones rather than duplicate type structures, and offers `test-only-exports` as an opt-in rule for values only (not types).
+- **Auto-Fix**: `fallow fix` strips the `export` keyword (leaving declarations intact) and removes unused `package.json` dependencies, pnpm catalog entries, unused enum members, and (in `--type-aware` mode) unused class members, with `--dry-run` and confirmation prompts; it never deletes files. `ts-unused fix` removes unused exported declarations and properties, fixes never-returned union types, and deletes completely unused files with Git safety checks.
 
 ## Installation
 
