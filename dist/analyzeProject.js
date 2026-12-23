@@ -1,13 +1,25 @@
+import { RULE_NAME, RULE_SEVERITY, USAGE_SOURCE } from "./constants.js";
 import path from "node:path";
-import { Project } from "ts-morph";
-import { defaultConfig } from "./config";
-import { findNeverReturnedTypes } from "./findNeverReturnedTypes";
-import { findUnusedExports } from "./findUnusedExports";
-import { findUnusedProperties } from "./findUnusedProperties";
-import { hasNoCheck } from "./hasNoCheck";
-import { createIsTestFile, isTestFile as defaultIsTestFile } from "./isTestFile";
-import { matchesFilePattern } from "./patternMatcher";
-export function analyzeProject(tsConfigPath, onProgress, targetFilePath, isTestFileOrOptions) {
+import { SyntaxKind } from "ts-morph";
+import { analyzeFunctionReturnTypes } from "./analyzeFunctionReturnTypes.js";
+import { analyzeDuplicateTypes } from "./analyzeDuplicateTypes.js";
+import { analyzeInterfaces } from "./analyzeInterfaces.js";
+import { analyzeTypeAliases } from "./analyzeTypeAliases.js";
+import { checkExportUsage } from "./checkExportUsage.js";
+import { createIsCsfExport } from "./createIsCsfExport.js";
+import { collectPublicApiDeclarations } from "./collectPublicApiDeclarations.js";
+import { mergeConfig } from "./config.js";
+import { applyRuleSeverities } from "./applyRuleSeverities.js";
+import { hasNoCheck } from "./hasNoCheck.js";
+import { isImportedForSideEffects } from "./isImportedForSideEffects.js";
+import { findEmittedDeclarationFiles } from "./findEmittedDeclarationFiles.js";
+import { createIsTestFile, isTestFile as defaultIsTestFile } from "./isTestFile.js";
+import { loadProject } from "./loadProject.js";
+import { findPackageJson, resolvePackageEntryPoints } from "./packageEntryPoints.js";
+import { isIgnoredFile } from "./isIgnoredFile.js";
+import { tracePublicExports } from "./tracePublicExports.js";
+import { createClassifyUsageSource } from "./usageSourceUtils.js";
+export async function analyzeProject(tsConfigPath, onProgress, targetFilePath, isTestFileOrOptions) {
     // Handle backward compatibility: can pass IsTestFileFn directly or options object
     let options = {};
     if (typeof isTestFileOrOptions === "function") {
@@ -16,86 +28,120 @@ export function analyzeProject(tsConfigPath, onProgress, targetFilePath, isTestF
     else if (isTestFileOrOptions) {
         options = isTestFileOrOptions;
     }
-    const config = {
-        ...defaultConfig,
-        ...options.config,
-    };
+    const config = mergeConfig(options.config ?? {});
     // Determine the isTestFile function
     const isTestFile = options.isTestFile
         ? options.isTestFile
         : config.testFilePatterns
             ? createIsTestFile(config.testFilePatterns)
             : defaultIsTestFile;
-    const project = new Project({
-        tsConfigFilePath: tsConfigPath,
-    });
+    const { project, projectFiles } = loadProject(tsConfigPath);
     const tsConfigDir = path.dirname(tsConfigPath);
+    const classifyUsageSource = createClassifyUsageSource(isTestFile, config.storyFilePatterns, tsConfigDir);
+    // Handle package mode
+    let publicDeclarations;
+    let publicApiDeclarations;
+    if (config.packageMode) {
+        const packageJsonPath = findPackageJson(tsConfigDir);
+        if (!packageJsonPath) {
+            throw new Error(`Package mode is enabled but no package.json was found. ` + `Searched from: ${tsConfigDir}`);
+        }
+        const { targets, sourceFiles } = resolvePackageEntryPoints(packageJsonPath, project, projectFiles);
+        if (targets.length === 0) {
+            throw new Error(`Package mode is enabled but package.json has no entry points. ` +
+                `Expected 'main', 'module', 'types', or 'exports' field in: ${packageJsonPath}`);
+        }
+        if (sourceFiles.length === 0) {
+            throw new Error(`Package mode is enabled but no package.json entry point resolves to a project source file: ${targets.join(", ")}`);
+        }
+        publicDeclarations = tracePublicExports(sourceFiles);
+        publicApiDeclarations = collectPublicApiDeclarations(publicDeclarations, projectFiles, project.getTypeChecker());
+    }
     // Get total file count for progress reporting
-    const allSourceFiles = project.getSourceFiles();
-    const filesToAnalyze = allSourceFiles.filter((sf) => {
+    const filesToAnalyze = projectFiles.filter((sf) => {
         if (isTestFile(sf)) {
             return false;
         }
         if (hasNoCheck(sf)) {
             return false;
         }
-        if (targetFilePath && sf.getFilePath() !== targetFilePath) {
-            return false;
-        }
-        // Check if file should be ignored based on patterns
-        if (config.ignoreFilePatterns.length > 0 && matchesFilePattern(sf.getFilePath(), config.ignoreFilePatterns)) {
-            return false;
-        }
-        return true;
+        return !isIgnoredFile(sf, tsConfigDir, config.ignoreFilePatterns);
     });
-    const totalFiles = filesToAnalyze.length;
+    const targetFiles = targetFilePath
+        ? filesToAnalyze.filter((sf) => sf.getFilePath() === targetFilePath)
+        : filesToAnalyze;
+    const totalFiles = targetFiles.length;
     let currentFile = 0;
-    const filesProcessed = new Set();
-    const progressCallback = onProgress
-        ? (filePath) => {
-            // Only increment once per file (called from both exports and properties analysis)
-            if (!filesProcessed.has(filePath)) {
-                filesProcessed.add(filePath);
-                currentFile++;
-                onProgress(currentFile, totalFiles, filePath);
-            }
-        }
-        : undefined;
-    // Build options for child functions
-    const exportOptions = {
-        ignoreFilePatterns: config.ignoreFilePatterns,
+    // Build options for analysis
+    const exportCheckOptions = {
         ignoreExports: config.ignoreExports,
         ignoreModuleAugmentations: config.ignoreModuleAugmentations,
+        publicDeclarations,
     };
-    const propertyOptions = {
-        ignoreFilePatterns: config.ignoreFilePatterns,
+    const propertyAnalyzeOptions = {
         ignoreProperties: config.ignoreProperties,
         ignoreTypes: config.ignoreTypes,
+        publicApiDeclarations,
     };
-    const neverReturnedOptions = {
-        ignoreFilePatterns: config.ignoreFilePatterns,
-    };
-    // Analyze based on config flags
-    const unusedExports = config.analyzeExports
-        ? findUnusedExports(project, tsConfigDir, isTestFile, progressCallback, targetFilePath, exportOptions)
-        : [];
-    const unusedProperties = config.analyzeProperties
-        ? findUnusedProperties(project, tsConfigDir, isTestFile, progressCallback, targetFilePath, propertyOptions)
-        : [];
-    const neverReturnedTypes = config.analyzeNeverReturnedTypes
-        ? findNeverReturnedTypes(project, tsConfigDir, isTestFile, progressCallback, targetFilePath, neverReturnedOptions)
-        : [];
+    // Results arrays
+    const unusedExports = [];
+    const unusedProperties = [];
+    const neverReturnedTypes = [];
+    const hasCommentRules = config.rules[RULE_NAME.TODO_COMMENTS] !== RULE_SEVERITY.OFF ||
+        config.rules[RULE_NAME.IGNORE_COMMENTS] !== RULE_SEVERITY.OFF;
+    // Analyze per-file exports, properties, and function return types.
+    for (const sourceFile of targetFiles) {
+        const filePath = sourceFile.getFilePath();
+        const relativePath = path.relative(tsConfigDir, filePath);
+        // Report progress
+        if (onProgress) {
+            currentFile++;
+            onProgress(currentFile, totalFiles, relativePath);
+        }
+        // Analyze exports
+        if (config.analyzeExports &&
+            (config.rules[RULE_NAME.UNUSED_EXPORTS] !== RULE_SEVERITY.OFF ||
+                hasCommentRules ||
+                (config.detectUnusedFiles && config.rules[RULE_NAME.UNUSED_FILES] !== RULE_SEVERITY.OFF))) {
+            // Storybook reads the meta and the stories of a story file, so they are used without any reference
+            const isCsfExport = classifyUsageSource(sourceFile) === USAGE_SOURCE.STORY ? createIsCsfExport(sourceFile) : undefined;
+            const exports = sourceFile.getExportedDeclarations();
+            for (const [exportName, declarations] of exports.entries()) {
+                if (isCsfExport?.(exportName, declarations)) {
+                    continue;
+                }
+                const unusedExport = checkExportUsage(exportName, declarations, sourceFile, tsConfigDir, classifyUsageSource, exportCheckOptions);
+                if (unusedExport) {
+                    unusedExports.push(unusedExport);
+                }
+            }
+        }
+        // Analyze properties
+        if (config.analyzeProperties &&
+            (config.rules[RULE_NAME.UNUSED_PROPERTIES] !== RULE_SEVERITY.OFF || hasCommentRules)) {
+            analyzeInterfaces(sourceFile, tsConfigDir, classifyUsageSource, unusedProperties, project, propertyAnalyzeOptions);
+            analyzeTypeAliases(sourceFile, tsConfigDir, classifyUsageSource, unusedProperties, project, propertyAnalyzeOptions);
+        }
+        // Analyze never-returned types
+        if (config.analyzeNeverReturnedTypes && config.rules[RULE_NAME.NEVER_RETURNED_TYPES] !== RULE_SEVERITY.OFF) {
+            const functions = sourceFile.getDescendantsOfKind(SyntaxKind.FunctionDeclaration);
+            for (const func of functions) {
+                const funcResults = analyzeFunctionReturnTypes(func, sourceFile, tsConfigDir);
+                neverReturnedTypes.push(...funcResults);
+            }
+        }
+    }
     // Identify completely unused files (where all exports are unused)
     const unusedFiles = [];
-    if (config.detectUnusedFiles) {
+    if (config.detectUnusedFiles && config.rules[RULE_NAME.UNUSED_FILES] !== RULE_SEVERITY.OFF) {
         const fileExportCounts = new Map();
         // Count total exports per file
-        for (const sourceFile of filesToAnalyze) {
+        for (const sourceFile of targetFiles) {
             const filePath = path.relative(tsConfigDir, sourceFile.getFilePath());
             const exports = sourceFile.getExportedDeclarations();
             const totalExports = exports.size;
             if (totalExports > 0) {
-                fileExportCounts.set(filePath, { total: totalExports, unused: 0, testOnly: 0 });
+                fileExportCounts.set(filePath, { sourceFile, total: totalExports, unused: 0, protectedExports: 0 });
             }
         }
         // Count unused exports per file
@@ -103,29 +149,33 @@ export function analyzeProject(tsConfigPath, onProgress, targetFilePath, isTestF
             const counts = fileExportCounts.get(unusedExport.filePath);
             if (counts) {
                 counts.unused++;
-                if (unusedExport.onlyUsedInTests) {
-                    counts.testOnly++;
+                if (unusedExport.onlyUsedInTests || unusedExport.onlyUsedInStories || unusedExport.todoComment !== undefined) {
+                    counts.protectedExports++;
                 }
             }
         }
-        // Identify files where all exports are unused AND not just test-only
-        // Files with any test-only exports should show individual exports with [INFO], not be listed as completely unused
+        // Keep TODO/ignore, test-only, and story-only exports, and files imported for side effects, out of deletion
+        // candidates.
         for (const [filePath, counts] of fileExportCounts.entries()) {
-            // Only add to unusedFiles if:
-            // 1. All exports are "unused" (in the unusedExports list)
-            // 2. NONE of the exports are test-only (all are completely unused with severity: error)
             const allExportsUnused = counts.total > 0 && counts.unused === counts.total;
-            const hasAnyTestOnlyExports = counts.testOnly > 0;
-            if (allExportsUnused && !hasAnyTestOnlyExports) {
+            const hasProtectedExports = counts.protectedExports > 0;
+            if (allExportsUnused && !hasProtectedExports && !isImportedForSideEffects(counts.sourceFile)) {
                 unusedFiles.push(filePath);
             }
         }
+    }
+    // Declaration files emitted from the project's own sources repeat its declarations and are not compared
+    let duplicateTypes = [];
+    if (config.analyzeDuplicateTypes && config.rules[RULE_NAME.DUPLICATE_TYPES] !== RULE_SEVERITY.OFF) {
+        const emittedDeclarationFiles = findEmittedDeclarationFiles(project, projectFiles);
+        duplicateTypes = analyzeDuplicateTypes(filesToAnalyze.filter((sourceFile) => !emittedDeclarationFiles.has(sourceFile)), tsConfigDir, config.ignoreTypes, targetFilePath);
     }
     const results = {
         unusedExports,
         unusedProperties,
         unusedFiles,
         neverReturnedTypes,
+        duplicateTypes,
     };
-    return results;
+    return applyRuleSeverities(results, config.rules);
 }

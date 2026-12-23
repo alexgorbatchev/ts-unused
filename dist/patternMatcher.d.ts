@@ -2,7 +2,7 @@
  * Converts a glob-like pattern to a RegExp.
  * Supports:
  * - `*` matches any characters except `/`
- * - `**` matches any characters including `/`
+ * - `**` matches any characters including `/`; `**\/` also matches no directory at all
  * - `?` matches any single character
  */
 export declare function patternToRegex(pattern: string): RegExp;

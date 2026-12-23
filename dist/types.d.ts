@@ -1,17 +1,38 @@
-import type { SourceFile } from "ts-morph";
-export type Severity = "error" | "warning" | "info";
-export type ExportKind = "function" | "class" | "interface" | "type" | "const" | "variable" | "enum" | "namespace" | "export";
-export interface UnusedExportResult {
+import type { InterfaceDeclaration, Node, PropertyDeclaration, PropertySignature, SourceFile, TypeAliasDeclaration, ts } from "ts-morph";
+import { COMMENT_KIND, EXPORT_KIND, RULE_NAME, RULE_SEVERITY, SEVERITY, USAGE_SOURCE } from "./constants.js";
+export interface IAnalyzePropertiesOptions {
+    ignoreProperties?: string[];
+    ignoreTypes?: string[];
+    /** Declarations visible through the package public API in package mode; their properties count as used. */
+    publicApiDeclarations?: Set<Node>;
+}
+export type PropertyNode = PropertySignature | PropertyDeclaration;
+/** Source files that access each property declaration, including contextual writes and keyed reads. */
+export type PropertyAccesses = Map<ts.Node, Set<SourceFile>>;
+export type PropertyAccessName = ts.PropertyName | ts.JsxAttributeName;
+export type TypeDeclaration = InterfaceDeclaration | TypeAliasDeclaration;
+export type Severity = (typeof SEVERITY)[keyof typeof SEVERITY];
+export type RuleSeverity = (typeof RULE_SEVERITY)[keyof typeof RULE_SEVERITY];
+export type RuleName = (typeof RULE_NAME)[keyof typeof RULE_NAME];
+export type CommentKind = (typeof COMMENT_KIND)[keyof typeof COMMENT_KIND];
+export type ExportKind = (typeof EXPORT_KIND)[keyof typeof EXPORT_KIND];
+/** Where a reference comes from: production code, a Storybook story file, or a test file. */
+export type UsageSource = (typeof USAGE_SOURCE)[keyof typeof USAGE_SOURCE];
+export interface IUnusedExportResult {
     filePath: string;
     exportName: string;
     line: number;
     character: number;
     endCharacter: number;
     kind: ExportKind;
+    todoComment?: string;
+    commentKind?: CommentKind;
     severity: Severity;
     onlyUsedInTests: boolean;
+    /** Declared outside story files and used by story files but not by production code; tests may use it as well. */
+    onlyUsedInStories: boolean;
 }
-export interface UnusedPropertyResult {
+export interface IUnusedPropertyResult {
     filePath: string;
     typeName: string;
     propertyName: string;
@@ -19,10 +40,13 @@ export interface UnusedPropertyResult {
     character: number;
     endCharacter: number;
     todoComment?: string;
+    commentKind?: CommentKind;
     severity: Severity;
     onlyUsedInTests: boolean;
+    /** Declared outside story files and used by story files but not by production code; tests may use it as well. */
+    onlyUsedInStories: boolean;
 }
-export interface NeverReturnedTypeResult {
+export interface INeverReturnedTypeResult {
     filePath: string;
     functionName: string;
     neverReturnedType: string;
@@ -31,10 +55,26 @@ export interface NeverReturnedTypeResult {
     endCharacter: number;
     severity: Severity;
 }
-export interface AnalysisResults {
-    unusedExports: UnusedExportResult[];
-    unusedProperties: UnusedPropertyResult[];
+export interface IAnalysisResults {
+    unusedExports: IUnusedExportResult[];
+    unusedProperties: IUnusedPropertyResult[];
     unusedFiles: string[];
-    neverReturnedTypes?: NeverReturnedTypeResult[];
+    /** Severity shared by completely unused files; omitted means error. */
+    unusedFileSeverity?: Severity;
+    neverReturnedTypes?: INeverReturnedTypeResult[];
+    duplicateTypes?: IDuplicateTypeResult[];
+}
+export interface ITypeLocation {
+    filePath: string;
+    typeName: string;
+    line: number;
+    character: number;
+    endCharacter: number;
+}
+export interface IDuplicateTypeResult extends ITypeLocation {
+    duplicateOf: ITypeLocation;
+    severity: Severity;
 }
 export type IsTestFileFn = (sourceFile: SourceFile) => boolean;
+/** Classifies the references in a file; a file matching both test and story patterns is a test file. */
+export type ClassifyUsageSourceFn = (sourceFile: SourceFile) => UsageSource;

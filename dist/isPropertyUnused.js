@@ -1,48 +1,39 @@
-import { findStructurallyEquivalentProperties } from "./findStructurallyEquivalentProperties";
-function countPropertyReferences(prop, isTestFile) {
-    const references = prop.findReferences();
-    let totalReferences = 0;
-    let testReferences = 0;
-    let nonTestReferences = 0;
-    for (const refGroup of references) {
-        const refs = refGroup.getReferences();
-        for (const ref of refs) {
-            const refSourceFile = ref.getSourceFile();
-            totalReferences++;
-            if (isTestFile(refSourceFile)) {
-                testReferences++;
-            }
-            else {
-                nonTestReferences++;
-            }
-        }
+import { USAGE_SOURCE } from "./constants.js";
+import { findRelatedProperties } from "./findRelatedProperties.js";
+import { getPropertyAccesses } from "./getPropertyAccesses.js";
+import { getLowerUsageSource, isUsageSourceAtLeast } from "./usageSourceUtils.js";
+function getReferenceSources(prop, classifyUsageSource, project) {
+    const sources = new Set();
+    for (const sourceFile of getPropertyAccesses(project).get(prop.compilerNode) ?? []) {
+        sources.add(classifyUsageSource(sourceFile));
     }
-    const result = {
-        totalReferences,
-        testReferences,
-        nonTestReferences,
-    };
-    return result;
+    return sources;
 }
-export function isPropertyUnused(prop, isTestFile, project) {
-    const counts = countPropertyReferences(prop, isTestFile);
-    // A property is unused if it only has 1 reference (the definition itself)
-    // A property is test-only if it has references only from tests
-    const onlyUsedInTests = counts.nonTestReferences === 1 && counts.testReferences > 0;
-    if (counts.totalReferences > 1 && !onlyUsedInTests) {
-        const result = { isUnusedOrTestOnly: false, onlyUsedInTests: false };
-        return result; // Used in production code
+/**
+ * Checks whether a property is used. Usage from files at least as close to production as the declaring file keeps the
+ * property alive, directly or through related properties: stories keep story-file properties alive, not production
+ * ones. Otherwise the closest-to-production remaining usage makes it story-only or test-only.
+ */
+export function isPropertyUnused(prop, classifyUsageSource, project) {
+    const declarationSource = classifyUsageSource(prop.getSourceFile());
+    const used = { isUnusedOrTestOnly: false, onlyUsedInTests: false, onlyUsedInStories: false };
+    // Declarations and redeclarations are excluded; only actual references count as usage.
+    const usageSources = [...getReferenceSources(prop, classifyUsageSource, project)];
+    if (usageSources.some((usageSource) => isUsageSourceAtLeast(usageSource, declarationSource))) {
+        return used;
     }
-    // Check structurally equivalent properties
-    const equivalentProps = findStructurallyEquivalentProperties(prop, project);
-    for (const equivalentProp of equivalentProps) {
-        const equivalentCounts = countPropertyReferences(equivalentProp, isTestFile);
-        const equivalentOnlyUsedInTests = equivalentCounts.nonTestReferences === 1 && equivalentCounts.testReferences > 0;
-        if (equivalentCounts.totalReferences > 1 && !equivalentOnlyUsedInTests) {
-            const result = { isUnusedOrTestOnly: false, onlyUsedInTests: false };
-            return result;
+    for (const related of findRelatedProperties(prop, project, classifyUsageSource)) {
+        for (const referenceSource of getReferenceSources(related.property, classifyUsageSource, project)) {
+            const usageSource = getLowerUsageSource(referenceSource, related.usageSource);
+            if (isUsageSourceAtLeast(usageSource, declarationSource)) {
+                return used;
+            }
+            usageSources.push(usageSource);
         }
     }
-    const result = { isUnusedOrTestOnly: true, onlyUsedInTests };
-    return result;
+    return {
+        isUnusedOrTestOnly: true,
+        onlyUsedInTests: usageSources.length > 0 && usageSources.every((usageSource) => usageSource === USAGE_SOURCE.TEST),
+        onlyUsedInStories: usageSources.includes(USAGE_SOURCE.STORY),
+    };
 }

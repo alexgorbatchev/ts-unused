@@ -1,10 +1,15 @@
+import { SEVERITY } from "./constants.js";
 import fs from "node:fs";
 import path from "node:path";
-import { Project, SyntaxKind } from "ts-morph";
-import { analyzeProject } from "./analyzeProject";
-import { checkGitStatus } from "./checkGitStatus";
-import { isTestFile as defaultIsTestFile } from "./isTestFile";
-export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestFile) {
+import { Node, SyntaxKind } from "ts-morph";
+import { analyzeProject } from "./analyzeProject.js";
+import { checkGitStatus } from "./checkGitStatus.js";
+import { classifyExportReferences } from "./classifyExportReferences.js";
+import { mergeConfig } from "./config.js";
+import { isIgnoredFile } from "./isIgnoredFile.js";
+import { loadProject } from "./loadProject.js";
+import { removeSpecifier } from "./removeSpecifier.js";
+export async function fixProject(tsConfigPath, onProgress, isTestFileOrOptions) {
     const results = {
         fixedExports: 0,
         fixedProperties: 0,
@@ -14,18 +19,31 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
         errors: [],
     };
     // Analyze the project to find unused items
-    const analysis = analyzeProject(tsConfigPath, undefined, undefined, isTestFile);
+    const analysis = await analyzeProject(tsConfigPath, undefined, undefined, isTestFileOrOptions);
     // Get the directory containing tsconfig
     const tsConfigDir = path.dirname(path.resolve(tsConfigPath));
     // Check git status to avoid modifying files with local changes
     const filesWithChanges = checkGitStatus(tsConfigDir);
     // Create ts-morph project for making fixes
-    const project = new Project({
-        tsConfigFilePath: tsConfigPath,
-    });
+    const { project, projectFiles } = loadProject(tsConfigPath);
+    // Ignored files are never edited or deleted, like files outside the analyzed tsconfig
+    const { ignoreFilePatterns } = mergeConfig(typeof isTestFileOrOptions === "object" ? (isTestFileOrOptions.config ?? {}) : {});
+    const ignoredFiles = new Set(projectFiles.filter((sourceFile) => isIgnoredFile(sourceFile, tsConfigDir, ignoreFilePatterns)));
+    const editableFiles = projectFiles.filter((sourceFile) => !ignoredFiles.has(sourceFile));
+    const deletionCandidates = analysis.unusedFileSeverity === SEVERITY.ERROR ? analysis.unusedFiles : [];
+    // Collect the specifiers that name the exports and files about to be removed before any edit changes the references
+    const removalCandidates = analysis.unusedExports.filter((unusedExport) => deletionCandidates.includes(unusedExport.filePath) || isFixableExport(unusedExport));
+    const specifierGroups = collectSpecifierGroups(removalCandidates, findExhaustedFiles(removalCandidates, tsConfigDir, project), tsConfigDir, filesWithChanges, project);
+    // Keep every export and file that is named in a file fix cannot edit, so no import or re-export is left dangling
+    const blockedGroups = findBlockedGroups(specifierGroups, new Set(editableFiles), ignoredFiles, filesWithChanges, tsConfigDir, onProgress, results);
+    const removableGroups = specifierGroups.filter((group) => !blockedGroups.includes(group));
+    const filesToDelete = deletionCandidates.filter((relativeFilePath) => !blockedGroups.some((group) => group.filePath === relativeFilePath));
+    const isRemovableExport = (unusedExport) => isFixableExport(unusedExport) &&
+        !blockedGroups.some((group) => group.filePath === unusedExport.filePath &&
+            (group.exportName === undefined || group.exportName === unusedExport.exportName));
     // Fix unused files first (delete them)
     const deletedFiles = new Set();
-    for (const relativeFilePath of analysis.unusedFiles) {
+    for (const relativeFilePath of filesToDelete) {
         const absoluteFilePath = path.resolve(tsConfigDir, relativeFilePath);
         if (filesWithChanges.has(absoluteFilePath)) {
             onProgress?.(`Skipped: ${relativeFilePath} (has local git changes)`);
@@ -45,14 +63,14 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
         }
     }
     // Clean up files that only contain broken imports after deletions
-    if (deletedFiles.size > 0) {
-        cleanupBrokenImports(project, tsConfigDir, deletedFiles, filesWithChanges, onProgress, results);
-    }
+    const deletedBrokenFiles = deletedFiles.size > 0
+        ? cleanupBrokenImports(editableFiles, tsConfigDir, deletedFiles, filesWithChanges, onProgress, results)
+        : new Set();
     // Group never-returned types by file (process BEFORE exports to avoid removing functions)
     const neverReturnedByFile = new Map();
     for (const neverReturned of analysis.neverReturnedTypes || []) {
         // Only fix ERROR severity items
-        if (neverReturned.severity !== "error") {
+        if (neverReturned.severity !== SEVERITY.ERROR) {
             continue;
         }
         if (!neverReturnedByFile.has(neverReturned.filePath)) {
@@ -63,7 +81,7 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
     // Create a set of unused export names for quick lookup (only ERROR severity)
     const unusedExportNames = new Set();
     for (const unusedExport of analysis.unusedExports) {
-        if (unusedExport.severity === "error") {
+        if (isRemovableExport(unusedExport)) {
             unusedExportNames.add(`${unusedExport.filePath}:${unusedExport.exportName}`);
         }
     }
@@ -71,7 +89,7 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
     for (const [relativeFilePath, neverReturnedItems] of neverReturnedByFile.entries()) {
         const absoluteFilePath = path.resolve(tsConfigDir, relativeFilePath);
         // Skip if file was deleted
-        if (analysis.unusedFiles.includes(relativeFilePath)) {
+        if (filesToDelete.includes(relativeFilePath)) {
             continue;
         }
         if (filesWithChanges.has(absoluteFilePath)) {
@@ -111,8 +129,9 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
     // Group unused exports by file (only ERROR severity)
     const exportsByFile = new Map();
     for (const unusedExport of analysis.unusedExports) {
-        // Only fix ERROR severity items (skip INFO for test-only, WARNING for TODOs)
-        if (unusedExport.severity !== "error") {
+        // Only fix ERROR severity items (skip INFO for test-only and story-only, WARNING for TODOs) that nothing
+        // uneditable names
+        if (!isRemovableExport(unusedExport)) {
             continue;
         }
         if (!exportsByFile.has(unusedExport.filePath)) {
@@ -124,12 +143,14 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
     for (const [relativeFilePath, exports] of exportsByFile.entries()) {
         const absoluteFilePath = path.resolve(tsConfigDir, relativeFilePath);
         // Skip if file was deleted
-        if (analysis.unusedFiles.includes(relativeFilePath)) {
+        if (filesToDelete.includes(relativeFilePath)) {
             continue;
         }
         if (filesWithChanges.has(absoluteFilePath)) {
-            onProgress?.(`Skipped: ${relativeFilePath} (has local git changes)`);
-            results.skippedFiles.push(relativeFilePath);
+            if (!results.skippedFiles.includes(relativeFilePath)) {
+                onProgress?.(`Skipped: ${relativeFilePath} (has local git changes)`);
+                results.skippedFiles.push(relativeFilePath);
+            }
             continue;
         }
         try {
@@ -155,11 +176,17 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
             onProgress?.(`Error fixing ${relativeFilePath}: ${errorMessage}`);
         }
     }
+    // Remove the imports and re-exports of the declarations and files that are gone so importers keep compiling
+    const removedFiles = new Set([...deletedFiles, ...deletedBrokenFiles].map((relativeFilePath) => path.resolve(tsConfigDir, relativeFilePath)));
+    removeSpecifiers(removableGroups, removedFiles, tsConfigDir, onProgress, results);
     // Group unused properties by file (only ERROR severity)
     const propertiesByFile = new Map();
     for (const unusedProperty of analysis.unusedProperties) {
-        // Only fix ERROR severity items (skip INFO for test-only, WARNING for TODOs)
-        if (unusedProperty.severity !== "error") {
+        // Only fix ERROR severity items (skip INFO for test-only and story-only, WARNING for TODOs)
+        if (unusedProperty.severity !== SEVERITY.ERROR ||
+            unusedProperty.onlyUsedInTests ||
+            unusedProperty.onlyUsedInStories ||
+            unusedProperty.todoComment !== undefined) {
             continue;
         }
         if (!propertiesByFile.has(unusedProperty.filePath)) {
@@ -171,7 +198,7 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
     for (const [relativeFilePath, properties] of propertiesByFile.entries()) {
         const absoluteFilePath = path.resolve(tsConfigDir, relativeFilePath);
         // Skip if file was deleted
-        if (analysis.unusedFiles.includes(relativeFilePath)) {
+        if (filesToDelete.includes(relativeFilePath)) {
             continue;
         }
         if (filesWithChanges.has(absoluteFilePath)) {
@@ -206,6 +233,159 @@ export function fixProject(tsConfigPath, onProgress, isTestFile = defaultIsTestF
         }
     }
     return results;
+}
+/**
+ * Whether fix removes an unused export: only ERROR severity, never test-only or story-only usage or TODO/ignore
+ * comments
+ */
+function isFixableExport(unusedExport) {
+    return (unusedExport.severity === SEVERITY.ERROR &&
+        !unusedExport.onlyUsedInTests &&
+        !unusedExport.onlyUsedInStories &&
+        unusedExport.todoComment === undefined);
+}
+/**
+ * Find the files, relative to the tsconfig directory, that fix removes every export from: files it deletes and
+ * files it keeps only because something imports them for side effects. A namespace import of such a file would
+ * no longer resolve to a module.
+ */
+function findExhaustedFiles(removalCandidates, tsConfigDir, project) {
+    const candidateCounts = new Map();
+    for (const unusedExport of removalCandidates) {
+        candidateCounts.set(unusedExport.filePath, (candidateCounts.get(unusedExport.filePath) ?? 0) + 1);
+    }
+    return [...candidateCounts].flatMap(([relativeFilePath, count]) => {
+        const sourceFile = project.getSourceFile(path.resolve(tsConfigDir, relativeFilePath));
+        return sourceFile?.getExportedDeclarations().size === count ? [relativeFilePath] : [];
+    });
+}
+/**
+ * Find the import and export specifiers that name each declaration of the given unused exports, and the namespace
+ * imports of each file that fix removes every export from. Namespace imports of such a file are unreferenced,
+ * because a referenced one would count as usage of every export. Exports and files with local git changes are
+ * skipped because fix never removes them.
+ */
+function collectSpecifierGroups(unusedExports, exhaustedFiles, tsConfigDir, filesWithChanges, project) {
+    const groups = [];
+    for (const unusedExport of unusedExports) {
+        const absoluteFilePath = path.resolve(tsConfigDir, unusedExport.filePath);
+        const sourceFile = project.getSourceFile(absoluteFilePath);
+        if (!sourceFile || filesWithChanges.has(absoluteFilePath)) {
+            continue;
+        }
+        for (const declaration of sourceFile.getExportedDeclarations().get(unusedExport.exportName) ?? []) {
+            if (declaration.getSourceFile() !== sourceFile || !Node.isReferenceFindable(declaration)) {
+                continue;
+            }
+            const { specifiers } = classifyExportReferences(declaration);
+            if (specifiers.length > 0) {
+                groups.push({
+                    filePath: unusedExport.filePath,
+                    exportName: unusedExport.exportName,
+                    target: declaration,
+                    specifiers,
+                });
+            }
+        }
+    }
+    for (const relativeFilePath of exhaustedFiles) {
+        const absoluteFilePath = path.resolve(tsConfigDir, relativeFilePath);
+        const sourceFile = project.getSourceFile(absoluteFilePath);
+        if (!sourceFile || filesWithChanges.has(absoluteFilePath)) {
+            continue;
+        }
+        const namespaceImports = [];
+        for (const node of sourceFile.getReferencingNodesInOtherSourceFiles()) {
+            const namedBindings = Node.isImportDeclaration(node) ? node.getImportClause()?.getNamedBindings() : undefined;
+            if (namedBindings && Node.isNamespaceImport(namedBindings)) {
+                namespaceImports.push(namedBindings);
+            }
+        }
+        if (namespaceImports.length > 0) {
+            groups.push({ filePath: relativeFilePath, target: sourceFile, specifiers: namespaceImports });
+        }
+    }
+    return groups;
+}
+/** Whether fix removed what a group names: the declaration, the deleted file, or every export of the file. */
+function isGroupTargetRemoved(group, removedFiles) {
+    const { target } = group;
+    if (target.wasForgotten() || removedFiles.has(target.getSourceFile().getFilePath())) {
+        return true;
+    }
+    return Node.isSourceFile(target) && target.getExportedDeclarations().size === 0;
+}
+/**
+ * Find the groups with a specifier in a file fix does not edit: a file outside the analyzed tsconfig, an ignored
+ * file, or one with local git changes. Fix keeps what such a group names (the export, or the file and all of its
+ * exports), because removing it would leave that specifier dangling.
+ */
+function findBlockedGroups(groups, editableFiles, ignoredFiles, filesWithChanges, tsConfigDir, onProgress, results) {
+    const blockedGroups = [];
+    for (const group of groups) {
+        const blockingFiles = new Set(group.specifiers
+            .map((specifier) => specifier.getSourceFile())
+            .filter((sourceFile) => !editableFiles.has(sourceFile) || filesWithChanges.has(sourceFile.getFilePath())));
+        if (blockingFiles.size === 0) {
+            continue;
+        }
+        blockedGroups.push(group);
+        const target = group.exportName ? `${group.filePath}:${group.exportName}` : group.filePath;
+        for (const sourceFile of blockingFiles) {
+            const relativeFilePath = path.relative(tsConfigDir, sourceFile.getFilePath());
+            if (ignoredFiles.has(sourceFile)) {
+                onProgress?.(`Skipped: ${target} (named in ${relativeFilePath}, which matches ignoreFilePatterns)`);
+                continue;
+            }
+            if (!editableFiles.has(sourceFile)) {
+                onProgress?.(`Skipped: ${target} (named in ${relativeFilePath}, outside the analyzed tsconfig)`);
+                continue;
+            }
+            onProgress?.(`Skipped: ${target} (named in ${relativeFilePath}, which has local git changes)`);
+            if (!results.skippedFiles.includes(relativeFilePath)) {
+                results.skippedFiles.push(relativeFilePath);
+            }
+        }
+    }
+    return blockedGroups;
+}
+/**
+ * Remove the specifiers of the declarations that fix removed and the namespace imports of the files it emptied or deleted.
+ * Every specifier is in an editable file, because findBlockedGroups kept the targets of all others.
+ */
+function removeSpecifiers(groups, removedFiles, tsConfigDir, onProgress, results) {
+    const editedFiles = new Set();
+    for (const group of groups) {
+        if (!isGroupTargetRemoved(group, removedFiles)) {
+            continue;
+        }
+        for (const specifier of group.specifiers) {
+            if (specifier.wasForgotten()) {
+                continue;
+            }
+            const sourceFile = specifier.getSourceFile();
+            if (removedFiles.has(sourceFile.getFilePath())) {
+                continue;
+            }
+            const specifierText = specifier.getText();
+            const specifierKind = Node.isExportSpecifier(specifier) ? "re-export" : "import";
+            const targetKind = group.exportName ? "unused export" : "file without exports";
+            removeSpecifier(specifier);
+            editedFiles.add(sourceFile);
+            onProgress?.(`  ✓ Removed ${specifierKind} of ${targetKind}: ${specifierText} (${path.relative(tsConfigDir, sourceFile.getFilePath())})`);
+        }
+    }
+    for (const sourceFile of editedFiles) {
+        try {
+            sourceFile.saveSync();
+        }
+        catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            const relativeFilePath = path.relative(tsConfigDir, sourceFile.getFilePath());
+            results.errors.push({ file: relativeFilePath, error: errorMessage });
+            onProgress?.(`Error fixing ${relativeFilePath}: ${errorMessage}`);
+        }
+    }
 }
 /**
  * Remove an export from a source file
@@ -437,10 +617,10 @@ function normalizeTypeText(typeText) {
 /**
  * Clean up files that have broken imports after file deletions
  * If a file only contains re-exports from deleted files, remove those exports or delete the file
+ * @returns Relative paths of the files it deleted
  */
-function cleanupBrokenImports(project, tsConfigDir, deletedFiles, filesWithChanges, onProgress, results) {
-    // Refresh the project to detect errors after deletions
-    const sourceFiles = project.getSourceFiles();
+function cleanupBrokenImports(sourceFiles, tsConfigDir, deletedFiles, filesWithChanges, onProgress, results) {
+    const deletedBrokenFiles = new Set();
     for (const sourceFile of sourceFiles) {
         const relativePath = path.relative(tsConfigDir, sourceFile.getFilePath());
         const absolutePath = sourceFile.getFilePath();
@@ -486,6 +666,7 @@ function cleanupBrokenImports(project, tsConfigDir, deletedFiles, filesWithChang
             try {
                 onProgress?.(`Deleting: ${relativePath} (only re-exports from deleted files)`);
                 fs.unlinkSync(absolutePath);
+                deletedBrokenFiles.add(relativePath);
                 if (results) {
                     results.deletedFiles++;
                 }
@@ -518,6 +699,7 @@ function cleanupBrokenImports(project, tsConfigDir, deletedFiles, filesWithChang
             }
         }
     }
+    return deletedBrokenFiles;
 }
 /**
  * Resolve an import path to an absolute file path

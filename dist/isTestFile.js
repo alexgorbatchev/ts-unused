@@ -1,5 +1,5 @@
-import { defaultConfig } from "./config";
-import { matchesFilePattern } from "./patternMatcher";
+import { defaultConfig } from "./config.js";
+import { matchesFilePattern } from "./patternMatcher.js";
 const TEST_FILE_EXTENSIONS = [".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"];
 /**
  * Default test file detection using built-in patterns.

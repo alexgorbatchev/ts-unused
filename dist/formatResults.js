@@ -1,21 +1,31 @@
+import { SEVERITY } from "./constants.js";
 import path from "node:path";
 function getSeverityMarker(severity) {
     const markers = {
-        error: "[ERROR]",
-        warning: "[WARNING]",
-        info: "[INFO]",
+        [SEVERITY.ERROR]: "[ERROR]",
+        [SEVERITY.WARNING]: "[WARNING]",
+        [SEVERITY.INFO]: "[INFO]",
     };
     return markers[severity];
 }
+function getRelativePath(filePath, tsConfigDir, cwd) {
+    const absolutePath = path.resolve(tsConfigDir, filePath);
+    return path.relative(cwd, absolutePath);
+}
+function getUsageStatus(item) {
+    if (item.onlyUsedInStories) {
+        return "Used only in stories";
+    }
+    return item.onlyUsedInTests ? "Used only in tests" : undefined;
+}
 function formatExportLine(item) {
     const marker = getSeverityMarker(item.severity);
-    if (item.onlyUsedInTests) {
-        return `  ${item.exportName}:${item.line}:${item.character}-${item.endCharacter} ${marker} (Used only in tests)`;
-    }
-    return `  ${item.exportName}:${item.line}:${item.character}-${item.endCharacter} ${marker} (Unused ${item.kind})`;
+    const status = getUsageStatus(item) ?? `Unused ${item.kind}`;
+    const todoSuffix = item.todoComment ? `: [TODO] ${item.todoComment}` : "";
+    return `  ${item.exportName}:${item.line}:${item.character}-${item.endCharacter} ${marker} (${status}${todoSuffix})`;
 }
 function formatPropertyLine(item) {
-    const status = item.onlyUsedInTests ? "Used only in tests" : "Unused property";
+    const status = getUsageStatus(item) ?? "Unused property";
     const todoSuffix = item.todoComment ? `: [TODO] ${item.todoComment}` : "";
     const marker = getSeverityMarker(item.severity);
     return `  ${item.typeName}.${item.propertyName}:${item.line}:${item.character}-${item.endCharacter} ${marker} (${status}${todoSuffix})`;
@@ -28,10 +38,7 @@ function formatGroupedItems(items, formatter, tsConfigDir, cwd) {
     const lines = [];
     const grouped = groupByFile(items);
     for (const [filePath, groupItems] of grouped.entries()) {
-        // filePath is relative to tsConfigDir, convert to absolute then to relative from cwd
-        const absolutePath = path.resolve(tsConfigDir, filePath);
-        const relativePath = path.relative(cwd, absolutePath);
-        lines.push(relativePath);
+        lines.push(getRelativePath(filePath, tsConfigDir, cwd));
         for (const item of groupItems) {
             lines.push(formatter(item));
         }
@@ -42,27 +49,28 @@ function formatGroupedItems(items, formatter, tsConfigDir, cwd) {
 export function formatResults(results, tsConfigDir) {
     const lines = [];
     const cwd = process.cwd();
-    // Create a set of unused export names (interfaces/types) for quick lookup
-    const unusedExportNames = new Set();
+    const severityRanks = { [SEVERITY.INFO]: 0, [SEVERITY.WARNING]: 1, [SEVERITY.ERROR]: 2 };
+    const unusedExportSeverities = new Map();
     for (const exportItem of results.unusedExports) {
-        unusedExportNames.add(exportItem.exportName);
+        unusedExportSeverities.set(`${exportItem.filePath}:${exportItem.exportName}`, exportItem.severity);
     }
     // Filter out properties whose parent type/interface is already reported as unused
-    const propertiesToReport = results.unusedProperties.filter((prop) => !unusedExportNames.has(prop.typeName));
+    const propertiesToReport = results.unusedProperties.filter((prop) => {
+        const parentSeverity = unusedExportSeverities.get(`${prop.filePath}:${prop.typeName}`);
+        return parentSeverity === undefined || severityRanks[prop.severity] > severityRanks[parentSeverity];
+    });
     // Create a set of completely unused files to exclude from export reporting
     const unusedFileSet = new Set(results.unusedFiles);
     // Filter out exports from completely unused files
-    const exportsToReport = results.unusedExports.filter((exp) => !unusedFileSet.has(exp.filePath));
+    const fileSeverity = results.unusedFileSeverity ?? SEVERITY.ERROR;
+    const exportsToReport = results.unusedExports.filter((exp) => !unusedFileSet.has(exp.filePath) || severityRanks[exp.severity] > severityRanks[fileSeverity]);
     // Report completely unused files first
     if (results.unusedFiles.length > 0) {
         lines.push("Completely Unused Files:");
         lines.push("");
         for (const filePath of results.unusedFiles) {
-            // filePath is relative to tsConfigDir, convert to absolute then to relative from cwd
-            const absolutePath = path.resolve(tsConfigDir, filePath);
-            const relativePath = path.relative(cwd, absolutePath);
-            lines.push(relativePath);
-            lines.push("  file:1:1-1 [ERROR] (All exports unused - file can be deleted)");
+            lines.push(getRelativePath(filePath, tsConfigDir, cwd));
+            lines.push(`  file:1:1-1 ${getSeverityMarker(fileSeverity)} (All exports unused - file can be deleted)`);
             lines.push("");
         }
     }
@@ -82,10 +90,22 @@ export function formatResults(results, tsConfigDir) {
         lines.push("");
         lines.push(...formatGroupedItems(neverReturnedTypes, formatNeverReturnedLine, tsConfigDir, cwd));
     }
+    const duplicateTypes = results.duplicateTypes ?? [];
+    if (duplicateTypes.length > 0) {
+        lines.push("Duplicate Types:");
+        lines.push("");
+        const formatDuplicate = (item) => {
+            const original = item.duplicateOf;
+            const originalPath = getRelativePath(original.filePath, tsConfigDir, cwd);
+            return `  ${item.typeName}:${item.line}:${item.character}-${item.endCharacter} ${getSeverityMarker(item.severity)} (Duplicate of ${original.typeName} at ${originalPath}:${original.line}:${original.character})`;
+        };
+        lines.push(...formatGroupedItems(duplicateTypes, formatDuplicate, tsConfigDir, cwd));
+    }
     if (results.unusedFiles.length === 0 &&
         exportsToReport.length === 0 &&
         propertiesToReport.length === 0 &&
-        neverReturnedTypes.length === 0) {
+        neverReturnedTypes.length === 0 &&
+        duplicateTypes.length === 0) {
         lines.push("No unused exports or properties found!");
     }
     else {
@@ -94,6 +114,9 @@ export function formatResults(results, tsConfigDir) {
         lines.push(`  Unused exports: ${exportsToReport.length}`);
         lines.push(`  Unused properties: ${propertiesToReport.length}`);
         lines.push(`  Never-returned types: ${neverReturnedTypes.length}`);
+        if (duplicateTypes.length > 0) {
+            lines.push(`  Duplicate types: ${duplicateTypes.length}`);
+        }
     }
     return lines.join("\n");
 }

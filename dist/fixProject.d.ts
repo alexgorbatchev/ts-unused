@@ -1,5 +1,6 @@
-import type { IsTestFileFn } from "./types";
-export interface FixResults {
+import { type IsTestFileFnOrOptions } from "./analyzeProject.js";
+export type FixProgressCallback = (message: string) => void;
+export interface IFixResults {
     fixedExports: number;
     fixedProperties: number;
     fixedNeverReturnedTypes: number;
@@ -10,4 +11,4 @@ export interface FixResults {
         error: string;
     }>;
 }
-export declare function fixProject(tsConfigPath: string, onProgress?: (message: string) => void, isTestFile?: IsTestFileFn): FixResults;
+export declare function fixProject(tsConfigPath: string, onProgress?: FixProgressCallback, isTestFileOrOptions?: IsTestFileFnOrOptions): Promise<IFixResults>;

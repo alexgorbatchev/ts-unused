@@ -1,3 +1,4 @@
+import { SEVERITY } from "./constants.js";
 import path from "node:path";
 import { SyntaxKind } from "ts-morph";
 /**
@@ -138,7 +139,7 @@ export function analyzeFunctionReturnTypes(func, sourceFile, tsConfigDir) {
                     line: nameNode.getStartLineNumber(),
                     character,
                     endCharacter,
-                    severity: "error",
+                    severity: SEVERITY.ERROR,
                 });
             }
         }

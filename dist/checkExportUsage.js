@@ -1,36 +1,41 @@
+import { COMMENT_KIND, EXPORT_KIND, SEVERITY, USAGE_SOURCE } from "./constants.js";
 import path from "node:path";
-import { Node } from "ts-morph";
-import { matchesPattern } from "./patternMatcher";
+import { Node, VariableDeclarationKind } from "ts-morph";
+import { classifyExportReferences } from "./classifyExportReferences.js";
+import { extractTodoComment, extractIgnoreComment } from "./extractTodoComment.js";
+import { getWholeNamespaceImporters } from "./getWholeNamespaceImporters.js";
+import { matchesPattern } from "./patternMatcher.js";
+import { isUsageSourceAtLeast } from "./usageSourceUtils.js";
 function getExportKind(declaration) {
     if (Node.isFunctionDeclaration(declaration)) {
-        return "function";
+        return EXPORT_KIND.FUNCTION;
     }
     if (Node.isClassDeclaration(declaration)) {
-        return "class";
+        return EXPORT_KIND.CLASS;
     }
     if (Node.isInterfaceDeclaration(declaration)) {
-        return "interface";
+        return EXPORT_KIND.INTERFACE;
     }
     if (Node.isTypeAliasDeclaration(declaration)) {
-        return "type";
+        return EXPORT_KIND.TYPE;
     }
     if (Node.isEnumDeclaration(declaration)) {
-        return "enum";
+        return EXPORT_KIND.ENUM;
     }
     if (Node.isModuleDeclaration(declaration)) {
-        return "namespace";
+        return EXPORT_KIND.NAMESPACE;
     }
     if (Node.isVariableDeclaration(declaration)) {
         const parent = declaration.getParent();
         if (Node.isVariableDeclarationList(parent)) {
             const declarationKind = parent.getDeclarationKind();
-            if (declarationKind === "const") {
-                return "const";
+            if (declarationKind === VariableDeclarationKind.Const) {
+                return EXPORT_KIND.CONST;
             }
         }
-        return "variable";
+        return EXPORT_KIND.VARIABLE;
     }
-    return "export";
+    return EXPORT_KIND.EXPORT;
 }
 function getNameNode(declaration) {
     if (Node.isFunctionDeclaration(declaration) ||
@@ -56,14 +61,19 @@ function isModuleAugmentation(declaration) {
     }
     return false;
 }
-export function checkExportUsage(exportName, declarations, sourceFile, tsConfigDir, isTestFile, options = {}) {
-    const { ignoreExports = [], ignoreModuleAugmentations = true } = options;
+export function checkExportUsage(exportName, declarations, sourceFile, tsConfigDir, classifyUsageSource, options = {}) {
+    const { ignoreExports = [], ignoreModuleAugmentations = true, publicDeclarations } = options;
     const firstDeclaration = declarations[0];
     if (!firstDeclaration) {
         return null;
     }
     // Check if export should be ignored
     if (ignoreExports.length > 0 && matchesPattern(exportName, ignoreExports)) {
+        return null;
+    }
+    const relativePath = path.relative(tsConfigDir, sourceFile.getFilePath());
+    // In package mode, check if this export is part of the public API
+    if (publicDeclarations && declarations.some((declaration) => publicDeclarations.has(declaration))) {
         return null;
     }
     // Check if this is a module augmentation that should be ignored
@@ -78,33 +88,47 @@ export function checkExportUsage(exportName, declarations, sourceFile, tsConfigD
     if (!Node.isReferenceFindable(firstDeclaration)) {
         return null;
     }
-    const references = firstDeclaration.findReferences();
-    // Count references by type
-    let totalReferences = 0;
+    // Count usages by file type; export and import specifiers only name the export, and a namespace import used as a
+    // whole value counts once for every export of the module. Usage from files at least as close to production as the
+    // declaring file keeps the export alive: stories keep story-file exports alive, but not production exports.
+    const declarationSource = classifyUsageSource(sourceFile);
+    let liveReferences = 0;
+    let storyReferences = 0;
     let testReferences = 0;
-    let nonTestReferences = 0;
-    for (const refGroup of references) {
-        const refs = refGroup.getReferences();
-        for (const ref of refs) {
-            const refSourceFile = ref.getSourceFile();
-            totalReferences++;
-            if (isTestFile(refSourceFile)) {
-                testReferences++;
-            }
-            else {
-                nonTestReferences++;
-            }
+    const usageFiles = [
+        ...classifyExportReferences(firstDeclaration).usages.map((reference) => reference.getSourceFile()),
+        ...getWholeNamespaceImporters(sourceFile),
+    ];
+    for (const usageFile of usageFiles) {
+        const usageSource = classifyUsageSource(usageFile);
+        if (isUsageSourceAtLeast(usageSource, declarationSource)) {
+            liveReferences++;
+        }
+        else if (usageSource === USAGE_SOURCE.STORY) {
+            storyReferences++;
+        }
+        else {
+            testReferences++;
         }
     }
-    // An export is unused if it only has 1 reference (the definition itself)
-    const onlyUsedInTests = nonTestReferences === 1 && testReferences > 0;
-    if (totalReferences > 1 && !onlyUsedInTests) {
-        return null; // Used in production code
+    // An export is unused if its only live usage is the definition itself
+    const onlyUsedOutsideLiveCode = liveReferences === 1 && storyReferences + testReferences > 0;
+    const onlyUsedInStories = onlyUsedOutsideLiveCode && storyReferences > 0;
+    const onlyUsedInTests = onlyUsedOutsideLiveCode && !onlyUsedInStories;
+    if (liveReferences + storyReferences + testReferences > 1 && !onlyUsedOutsideLiveCode) {
+        return null; // Used by production code, or by stories for an export of a story file
     }
     const kind = getExportKind(firstDeclaration);
-    const relativePath = path.relative(tsConfigDir, sourceFile.getFilePath());
-    // Determine severity: info for test-only, error for completely unused
-    const severity = onlyUsedInTests ? "info" : "error";
+    const ignoreComment = extractIgnoreComment(firstDeclaration);
+    const todoComment = ignoreComment ? `[ts-unused-ignore] ${ignoreComment}` : extractTodoComment(firstDeclaration);
+    // Determine severity: warning for TODO/ignore, info for test-only and story-only, error for completely unused
+    let severity = SEVERITY.ERROR;
+    if (todoComment) {
+        severity = SEVERITY.WARNING;
+    }
+    else if (onlyUsedOutsideLiveCode) {
+        severity = SEVERITY.INFO;
+    }
     // Get the name node for accurate position highlighting
     const nameNode = getNameNode(firstDeclaration);
     const positionNode = nameNode || firstDeclaration;
@@ -119,8 +143,11 @@ export function checkExportUsage(exportName, declarations, sourceFile, tsConfigD
         character,
         endCharacter,
         kind,
+        todoComment,
+        commentKind: ignoreComment ? COMMENT_KIND.IGNORE : todoComment ? COMMENT_KIND.TODO : undefined,
         severity,
         onlyUsedInTests,
+        onlyUsedInStories,
     };
     return result;
 }

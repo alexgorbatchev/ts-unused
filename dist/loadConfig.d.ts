@@ -1,4 +1,4 @@
-import { type UnusedConfig } from "./config";
+import { type IUnusedConfig } from "./config.js";
 /**
  * Loads configuration from the target directory.
  * Looks for `unused.config.ts` in the specified directory.
@@ -8,7 +8,7 @@ import { type UnusedConfig } from "./config";
  * @param configPath - Optional explicit path to config file
  * @returns The merged configuration
  */
-export declare function loadConfig(targetDir: string, configPath?: string): Promise<Required<UnusedConfig>>;
+export declare function loadConfig(targetDir: string, configPath?: string): Promise<Required<IUnusedConfig>>;
 /**
  * Synchronous version of loadConfig for backward compatibility.
  * Uses Bun's sync import capabilities.
@@ -17,4 +17,4 @@ export declare function loadConfig(targetDir: string, configPath?: string): Prom
  * @param configPath - Optional explicit path to config file
  * @returns The merged configuration
  */
-export declare function loadConfigSync(targetDir: string, configPath?: string): Required<UnusedConfig>;
+export declare function loadConfigSync(targetDir: string, configPath?: string): Required<IUnusedConfig>;

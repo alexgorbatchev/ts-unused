@@ -1,5 +1,5 @@
 import type { SourceFile } from "ts-morph";
-import type { IsTestFileFn } from "./types";
+import type { IsTestFileFn } from "./types.js";
 /**
  * Default test file detection using built-in patterns.
  * Checks for test file extensions and __tests__ directory.

@@ -1,9 +1,8 @@
-export { analyzeProject } from "./analyzeProject";
-export { defaultConfig, defineConfig, mergeConfig } from "./config";
-export { findUnusedExports } from "./findUnusedExports";
-export { findUnusedProperties } from "./findUnusedProperties";
-export { fixProject } from "./fixProject";
-export { formatResults } from "./formatResults";
-export { createIsTestFile, isTestFile } from "./isTestFile";
-export { loadConfig, loadConfigSync } from "./loadConfig";
-export { matchesFilePattern, matchesPattern, patternToRegex } from "./patternMatcher";
+export { analyzeProject } from "./analyzeProject.js";
+export { defaultConfig, defineConfig, mergeConfig } from "./config.js";
+export { COMMENT_KIND, EXPORT_KIND, RULE_NAME, RULE_SEVERITY, SEVERITY } from "./constants.js";
+export { fixProject } from "./fixProject.js";
+export { formatResults } from "./formatResults.js";
+export { createIsTestFile, isTestFile } from "./isTestFile.js";
+export { loadConfig, loadConfigSync } from "./loadConfig.js";
+export { matchesFilePattern, matchesPattern, patternToRegex } from "./patternMatcher.js";

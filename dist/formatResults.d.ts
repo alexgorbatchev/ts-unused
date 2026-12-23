@@ -1,2 +1,2 @@
-import type { AnalysisResults } from "./types";
-export declare function formatResults(results: AnalysisResults, tsConfigDir: string): string;
+import type { IAnalysisResults } from "./types.js";
+export declare function formatResults(results: IAnalysisResults, tsConfigDir: string): string;
