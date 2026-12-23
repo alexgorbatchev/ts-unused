@@ -1,5 +1,5 @@
-import type { RuleName, RuleSeverity } from "./types.js";
-export type { RuleName, RuleSeverity } from "./types.js";
+import type { DuplicateTypesScope, RuleName, RuleSeverity } from "./types.js";
+export type { DuplicateTypesScope, RuleName, RuleSeverity } from "./types.js";
 /**
  * Configuration options for ts-unused analysis.
  */
@@ -90,6 +90,16 @@ export interface IUnusedConfig {
      * @default true
      */
     analyzeDuplicateTypes?: boolean;
+    /**
+     * Which declarations duplicate-type analysis compares with each other.
+     * - `"package"`: only declarations in the same package, the nearest directory with a package.json.
+     * - `"project"`: every declaration in the analyzed project.
+     * - `"auto"`: `"package"` when the tsconfig directory is a workspace root (its package.json declares
+     *   `workspaces`, or it contains pnpm-workspace.yaml), otherwise `"project"`.
+     *
+     * @default "auto"
+     */
+    duplicateTypesScope?: DuplicateTypesScope;
     /**
      * Whether to detect completely unused files.
      *

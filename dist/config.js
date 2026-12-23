@@ -1,4 +1,4 @@
-import { RULE_NAME, RULE_SEVERITY, SEVERITY } from "./constants.js";
+import { DUPLICATE_TYPES_SCOPE, RULE_NAME, RULE_SEVERITY, SEVERITY } from "./constants.js";
 /**
  * Default configuration values.
  */
@@ -15,6 +15,7 @@ export const defaultConfig = {
     analyzeExports: true,
     analyzeNeverReturnedTypes: true,
     analyzeDuplicateTypes: true,
+    duplicateTypesScope: DUPLICATE_TYPES_SCOPE.AUTO,
     detectUnusedFiles: true,
     packageMode: false,
     packageEntryPointSources: {},
@@ -87,6 +88,10 @@ export function mergeConfig(userConfig) {
         if (Object.keys(sources).length > 0 && !userConfig.packageMode) {
             throw new Error("packageEntryPointSources requires packageMode: true.");
         }
+    }
+    const scopes = Object.values(DUPLICATE_TYPES_SCOPE);
+    if (userConfig.duplicateTypesScope !== undefined && !scopes.includes(userConfig.duplicateTypesScope)) {
+        throw new Error(`Invalid duplicateTypesScope: ${String(userConfig.duplicateTypesScope)}. Expected ${scopes.join(", ")}.`);
     }
     const severities = Object.values(RULE_SEVERITY);
     const ruleNames = Object.values(RULE_NAME);

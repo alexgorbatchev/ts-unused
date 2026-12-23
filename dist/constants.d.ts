@@ -19,6 +19,11 @@ export declare const RULE_NAME: Readonly<{
     IGNORE_COMMENTS: "ignoreComments";
     STORY_ONLY_USAGE: "storyOnlyUsage";
 }>;
+export declare const DUPLICATE_TYPES_SCOPE: Readonly<{
+    AUTO: "auto";
+    PACKAGE: "package";
+    PROJECT: "project";
+}>;
 export declare const COMMENT_KIND: Readonly<{
     TODO: "todo";
     IGNORE: "ignore";

@@ -135,7 +135,7 @@ async function isAliasOfDefinition(project, candidate, definitions) {
     }
     return false;
 }
-export async function analyzeNativeDuplicateTypes(project, files, tsConfigDir, ignoreTypes, targetFilePath) {
+export async function analyzeNativeDuplicateTypes(project, files, tsConfigDir, ignoreTypes, scopeOf, targetFilePath) {
     const buckets = new Map();
     const derived = new Set();
     for (const file of [...files].sort((left, right) => left.localeCompare(right))) {
@@ -146,7 +146,8 @@ export async function analyzeNativeDuplicateTypes(project, files, tsConfigDir, i
         const types = await project.checker.getTypeAtLocation(declarations.map(({ name }) => name));
         for (const [index, declaration] of declarations.entries()) {
             const candidate = { declaration, type: types[index], location: getLocation(declaration, tsConfigDir) };
-            const key = await getBucketKey(candidate);
+            // Declarations in different scopes never share a bucket, so they are never compared
+            const key = JSON.stringify([scopeOf(file), await getBucketKey(candidate)]);
             const groups = buckets.get(key) ?? [];
             let matching = false;
             for (const group of groups) {
