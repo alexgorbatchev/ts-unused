@@ -37,6 +37,13 @@ function getExportKind(declaration) {
     }
     return EXPORT_KIND.EXPORT;
 }
+/** Comments above `export const name = ...` belong to the variable statement, not its declaration. */
+function getCommentNode(declaration) {
+    if (Node.isVariableDeclaration(declaration)) {
+        return declaration.getVariableStatement() ?? declaration;
+    }
+    return declaration;
+}
 function getNameNode(declaration) {
     if (Node.isFunctionDeclaration(declaration) ||
         Node.isClassDeclaration(declaration) ||
@@ -119,8 +126,9 @@ export function checkExportUsage(exportName, declarations, sourceFile, tsConfigD
         return null; // Used by production code, or by stories for an export of a story file
     }
     const kind = getExportKind(firstDeclaration);
-    const ignoreComment = extractIgnoreComment(firstDeclaration);
-    const todoComment = ignoreComment ? `[ts-unused-ignore] ${ignoreComment}` : extractTodoComment(firstDeclaration);
+    const commentNode = getCommentNode(firstDeclaration);
+    const ignoreComment = extractIgnoreComment(commentNode);
+    const todoComment = ignoreComment ? `[ts-unused-ignore] ${ignoreComment}` : extractTodoComment(commentNode);
     // Determine severity: warning for TODO/ignore, info for test-only and story-only, error for completely unused
     let severity = SEVERITY.ERROR;
     if (todoComment) {
