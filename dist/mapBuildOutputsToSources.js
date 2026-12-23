@@ -1,82 +1,57 @@
 import path from "node:path";
-import { ts } from "ts-morph";
-const IGNORE_CASE = !ts.sys.useCaseSensitiveFileNames;
-/**
- * Normalizes a path for map lookups: absolute, forward slashes, and lowercase on case-insensitive file systems.
- */
+import { JsxEmit } from "typescript/async";
 export function toComparablePath(filePath) {
     const normalizedPath = path.resolve(filePath).split(path.sep).join("/");
-    return IGNORE_CASE ? normalizedPath.toLowerCase() : normalizedPath;
+    return ["darwin", "win32"].includes(process.platform) ? normalizedPath.toLowerCase() : normalizedPath;
 }
-/**
- * Returns the deepest directory shared by all given paths, the way TypeScript before 6.0 inferred rootDir.
- */
-function getCommonDirectory(filePaths) {
-    const [firstPath, ...otherPaths] = filePaths.map((filePath) => path.dirname(filePath).split("/"));
-    if (!firstPath) {
+function getCommonDirectory(files) {
+    const [first, ...others] = files.map((file) => path.dirname(file).split(path.sep));
+    if (!first)
         return undefined;
-    }
-    let commonLength = firstPath.length;
-    for (const segments of otherPaths) {
+    let length = first.length;
+    for (const segments of others) {
         let index = 0;
-        while (index < commonLength && index < segments.length && segments[index] === firstPath[index]) {
+        while (index < length && first[index] === segments[index])
             index++;
-        }
-        commonLength = index;
+        length = index;
     }
-    return firstPath.slice(0, commonLength).join("/") || "/";
+    return first.slice(0, length).join(path.sep) || path.parse(files[0]).root;
 }
-/**
- * Lists the rootDir values a build may use: an explicit rootDir, or, when it is omitted, both the tsconfig
- * directory (TypeScript 6.0+ default) and the common source directory (earlier TypeScript versions).
- */
-function getRootDirCandidates(project, compilerOptions) {
-    if (compilerOptions.rootDir) {
-        return [compilerOptions.rootDir];
-    }
-    const candidates = [];
-    const { configFilePath } = compilerOptions;
-    if (typeof configFilePath === "string") {
-        candidates.push(path.dirname(configFilePath));
-    }
-    const emittedFilePaths = project
-        .getSourceFiles()
-        .filter((sourceFile) => !sourceFile.isDeclarationFile() && !sourceFile.isInNodeModules())
-        .map((sourceFile) => sourceFile.getFilePath());
-    const commonSourceDirectory = getCommonDirectory(emittedFilePaths);
-    if (commonSourceDirectory && !candidates.includes(commonSourceDirectory)) {
-        candidates.push(commonSourceDirectory);
-    }
-    return candidates;
+function outputNames(file, root, options) {
+    const extension = path.extname(file).toLowerCase();
+    const relative = options.outDir || options.declarationDir ? path.relative(root, file) : path.basename(file);
+    const jsDir = options.outDir ?? path.dirname(file);
+    const declarationDir = options.declarationDir ?? jsDir;
+    const jsExtension = [".mts", ".mjs"].includes(extension)
+        ? ".mjs"
+        : [".cts", ".cjs"].includes(extension)
+            ? ".cjs"
+            : [".tsx", ".jsx"].includes(extension) && options.jsx === JsxEmit.Preserve
+                ? ".jsx"
+                : ".js";
+    const declarationExtension = jsExtension === ".mjs" ? ".d.mts" : jsExtension === ".cjs" ? ".d.cts" : ".d.ts";
+    const base = relative.slice(0, -extension.length);
+    return [
+        path.join(jsDir, options.outDir ? base : path.basename(base)) + jsExtension,
+        path.join(declarationDir, options.declarationDir || options.outDir ? base : path.basename(base)) +
+            declarationExtension,
+    ];
 }
-/**
- * Maps every JavaScript and declaration file the tsconfig would emit back to the source file that emits it,
- * using the same TypeScript API tsc uses to name emitted files. Keys are comparable paths.
- * Returns an empty map for outFile builds, which bundle all sources into one output.
- */
-export function mapBuildOutputsToSources(project, projectFiles) {
-    const outputsToSources = new Map();
-    const compilerOptions = project.getCompilerOptions();
-    if (compilerOptions.outFile) {
-        return outputsToSources;
-    }
-    const inputFiles = projectFiles.filter((sourceFile) => !sourceFile.isDeclarationFile());
-    const fileNames = inputFiles.map((sourceFile) => sourceFile.getFilePath());
-    for (const rootDir of getRootDirCandidates(project, compilerOptions)) {
-        const commandLine = {
-            options: { ...compilerOptions, rootDir, declaration: true, emitDeclarationOnly: false },
-            fileNames,
-            errors: [],
-        };
-        for (const sourceFile of inputFiles) {
-            for (const outputPath of ts.getOutputFileNames(commandLine, sourceFile.getFilePath(), IGNORE_CASE)) {
-                const outputKey = toComparablePath(outputPath);
-                // Source maps are not entry targets; the first rootDir candidate wins for duplicate outputs
-                if (!outputPath.endsWith(".map") && !outputsToSources.has(outputKey)) {
-                    outputsToSources.set(outputKey, sourceFile);
-                }
+export function mapBuildOutputsToSources(configPath, options, projectFiles, programFiles) {
+    const outputs = new Map();
+    if ("outFile" in options && options.outFile)
+        return outputs;
+    const inputs = projectFiles.filter((source) => !source.isDeclarationFile);
+    const root = getCommonDirectory(programFiles.filter((file) => !/\.d\.[cm]?ts$/i.test(file) && !file.split(path.sep).includes("node_modules")));
+    const roots = options.rootDir ? [options.rootDir] : new Set([path.dirname(configPath), ...(root ? [root] : [])]);
+    for (const candidate of roots) {
+        for (const source of inputs) {
+            for (const output of outputNames(source.fileName, candidate, options)) {
+                const key = toComparablePath(output);
+                if (!outputs.has(key))
+                    outputs.set(key, source);
             }
         }
     }
-    return outputsToSources;
+    return outputs;
 }

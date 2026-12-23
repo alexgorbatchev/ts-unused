@@ -1,5 +1,4 @@
-export function hasNoCheck(sourceFile) {
-    const fullText = sourceFile.getFullText();
+export function hasNoCheck(fullText) {
     const firstLine = fullText.split("\n")[0];
     if (!firstLine) {
         return false;

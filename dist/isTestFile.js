@@ -5,8 +5,7 @@ const TEST_FILE_EXTENSIONS = [".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"];
  * Default test file detection using built-in patterns.
  * Checks for test file extensions and __tests__ directory.
  */
-export function isTestFile(sourceFile) {
-    const filePath = sourceFile.getFilePath();
+export function isTestFile(filePath) {
     return filePath.includes("__tests__") || TEST_FILE_EXTENSIONS.some((ext) => filePath.endsWith(ext));
 }
 /**
@@ -16,8 +15,5 @@ export function isTestFile(sourceFile) {
  * @returns A function that checks if a source file is a test file
  */
 export function createIsTestFile(patterns = defaultConfig.testFilePatterns) {
-    return (sourceFile) => {
-        const filePath = sourceFile.getFilePath();
-        return matchesFilePattern(filePath, patterns);
-    };
+    return (filePath) => matchesFilePattern(filePath, patterns);
 }

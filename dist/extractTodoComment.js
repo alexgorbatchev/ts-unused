@@ -1,12 +1,13 @@
-import { Node } from "ts-morph";
+import { getLeadingCommentRanges } from "typescript/ast";
 /**
  * Extracts TODO comment text from the leading comments of a node.
  * Returns undefined if no TODO comment is found.
  */
 export function extractTodoComment(node) {
-    const leadingComments = node.getLeadingCommentRanges();
+    const { text } = node.getSourceFile();
+    const leadingComments = getLeadingCommentRanges(text, node.getFullStart()) ?? [];
     for (const comment of leadingComments) {
-        const commentText = comment.getText();
+        const commentText = text.slice(comment.pos, comment.end);
         // Match single-line comments: // TODO ...
         const singleLineMatch = commentText.match(/\/\/\s*TODO\s+(.+)/i);
         if (singleLineMatch) {
@@ -30,9 +31,10 @@ export function extractTodoComment(node) {
  * Extracts the reason from a @ts-unused-ignore comment, or returns undefined if not found/empty.
  */
 export function extractIgnoreComment(node) {
-    const leadingComments = node.getLeadingCommentRanges();
+    const { text } = node.getSourceFile();
+    const leadingComments = getLeadingCommentRanges(text, node.getFullStart()) ?? [];
     for (const comment of leadingComments) {
-        const commentText = comment.getText();
+        const commentText = text.slice(comment.pos, comment.end);
         // Match single-line comments: // @ts-unused-ignore <reason>
         const singleLineMatch = commentText.match(/\/\/\s*@ts-unused-ignore\s+(.+)/i);
         if (singleLineMatch) {

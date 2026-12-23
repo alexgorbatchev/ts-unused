@@ -1,4 +1,4 @@
-import { Node } from "ts-morph";
+import { type Node } from "typescript/ast";
 /**
  * Extracts TODO comment text from the leading comments of a node.
  * Returns undefined if no TODO comment is found.

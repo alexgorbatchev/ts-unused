@@ -71,6 +71,8 @@ A CLI tool that analyzes TypeScript projects to find unused exports and unused p
 
 Requires Node.js 22.18 or newer in the 22.x series, or 23.6 and newer (`^22.18.0 || >=23.6.0`). The installed package is also tested with Bun 1.4.3.
 
+For applications that reuse a failed configuration module in one process, see the [module cache and Node.js version guidance](#configuration-module-caching).
+
 ```bash
 npm install -g ts-unused
 # or
@@ -101,13 +103,13 @@ ts-unused fix <path-to-tsconfig.json>
 
 - Only edits or deletes files selected by the tsconfig (`files`, `include`, and `exclude`); imported files outside the project are never modified
 - Removes the re-export specifiers (`export { a } from "./a"`, `export { a }`) and the unused import specifiers (`import { a }`, `import a`) that name a declaration whenever it removes that declaration, and the unreferenced namespace imports (`import * as ns`) of a file it deletes or removes every export from, so importers keep compiling; an emptied `export`/`import` declaration is removed entirely
-- Keeps an unused export, or a completely unused file together with all of its exports, when one of those specifiers is in a file it does not edit (a file with local Git changes or outside the tsconfig), so no import or re-export is left dangling; the file with local changes is listed as skipped
+- Keeps an unused export, or a completely unused file together with all of its exports, when an import or re-export that would break is in a file it does not edit (a file with local Git changes, an ignored file, or a file outside the tsconfig), so no import or re-export is left dangling; the file with local changes is listed as skipped
 - Never deletes a file that is imported for side effects (`import "./setup"`); it removes the file's unused exports instead
 - Checks repository-wide Git status before making changes
 - Skips staged, unstaged, renamed, and untracked files, including files in new directories
 - Stops without editing if Git status fails in a detected repository
 - Reports which files were skipped
-- Continues processing other files if one fails
+- Verifies file contents and Git status again before applying the edits. Deletes files after updating their importers and re-exporters
 - Provides detailed per-file logging
 
 ### Example
@@ -266,7 +268,7 @@ A `**/` segment also matches no directory at all, so `**/generated/**` matches b
 
 `ignoreFilePatterns` match each file's path relative to the directory of the analyzed `tsconfig.json`, so `generated/**` ignores the top-level `generated` directory, and `**/generated/**` ignores a `generated` directory at any depth inside the project. Patterns never match the directories that contain the project.
 
-Ignored files are skipped entirely: they produce no findings in any analysis (unused exports, files, and properties, never-returned types, duplicate types, and TODO/ignore comments), their declarations are not compared in duplicate-type detection, and `fix` never edits or deletes them. Like files outside the tsconfig, they remain part of the TypeScript program, so their references still count as usage, and `fix` keeps an export or file that an ignored file names in an import, a named re-export, or a namespace import instead of leaving that specifier dangling. Ignoring generated code therefore does not make the source it imports look unused. As with files outside the tsconfig, an `export * from` in an ignored file does not keep the target file: if every export of that file is unused, `fix` deletes it and leaves the ignored file unchanged.
+Ignored files are skipped entirely: they produce no findings in any analysis (unused exports, files, and properties, never-returned types, duplicate types, and TODO/ignore comments), their declarations are not compared in duplicate-type detection, and `fix` never edits or deletes them. Like files outside the tsconfig, they remain part of the TypeScript program, so their references still count as usage, and `fix` keeps an export or file that an ignored file names in an import or re-export, including `export *`, instead of leaving a broken reference. Ignoring generated code therefore does not make the source it imports look unused.
 
 ### CLI Options
 
@@ -464,7 +466,7 @@ export function dynamicHook(): void {
 
 ## How It Works
 
-1. **Project Loading**: Uses ts-morph to load the TypeScript project based on the provided tsconfig.json. Only files selected by the tsconfig (`files`, `include`, and `exclude`) are reported or edited. Files outside that set that the program reaches through imports, such as a sibling package or a shared directory, still count as usage sources but are never reported, edited, or deleted.
+1. **Project Loading**: Uses the native TypeScript compiler to load the project based on the provided tsconfig.json. Only files selected by the tsconfig (`files`, `include`, and `exclude`) are reported or edited. Files outside that set that the program reaches through imports, such as a sibling package or a shared directory, still count as usage sources but are never reported, edited, or deleted.
 2. **Export Analysis**: For each exported declaration, finds all references across the codebase. Export and import specifiers only name the export and are not counted; the references to the binding an import creates are, and a namespace import used as a whole value counts once for every export of its module
 3. **Property Analysis**: For interfaces and type aliases, checks each property for external references
 4. **Reference Categorization**: Tracks references separately:
@@ -857,7 +859,7 @@ console.log(`Found ${results.duplicateTypes?.length ?? 0} duplicate types`);
 - `tsConfigPath` - Path to tsconfig.json
 - `onProgress` - Optional callback for progress updates
 - `targetFilePath` - Optional path to analyze a single file
-- `options` - Optional `IAnalyzeProjectOptions` object with `config` and/or `isTestFile`; also accepts a custom test file detection function directly. `isTestFile` overrides `config.testFilePatterns`.
+- `options` - Optional `IAnalyzeProjectOptions` object with `config` and/or `isTestFile`; also accepts a custom test file detection function directly. `isTestFile` receives the absolute path as a string and overrides `config.testFilePatterns`.
 
 The library uses defaults when `config` is omitted. Load configuration explicitly with `loadConfig` or `loadConfigSync` and pass it through `options.config`.
 
@@ -887,7 +889,7 @@ console.log(`Skipped ${results.skippedFiles.length} files (git changes)`);
 
 - `tsConfigPath` - Path to tsconfig.json
 - `onProgress` - Optional callback for status messages
-- `options` - Optional `IAnalyzeProjectOptions` object with `config` and/or `isTestFile`; also accepts a custom test file detection function directly. `isTestFile` overrides `config.testFilePatterns`.
+- `options` - Optional `IAnalyzeProjectOptions` object with `config` and/or `isTestFile`; also accepts a custom test file detection function directly. `isTestFile` receives the absolute path as a string and overrides `config.testFilePatterns`.
 
 The library uses defaults when `config` is omitted. Pass configuration explicitly; automatic config-file loading is handled by the CLI.
 
@@ -939,6 +941,14 @@ const configSync = loadConfigSync(".", "./config/unused.config.ts");
 
 **Returns:** `loadConfig` returns `Promise<Required<IUnusedConfig>>`; `loadConfigSync` returns `Required<IUnusedConfig>`. Omitting `configPath` (or passing `undefined`) uses defaults if `targetDir/unused.config.ts` is absent. An explicit missing path reports `Configuration file not found: <absolute path>`; an empty path reports `Configuration path must not be empty`. Both loaders report an error if an existing file cannot be loaded. Use `loadConfig` for configurations that use top-level `await`; `loadConfigSync` requires a synchronously loadable configuration.
 
+##### Configuration module caching
+
+Both APIs use the runtime's native module cache. Repeatedly loading the same ES module reuses its evaluation result, including an evaluation failure; these APIs do not reload edited ES modules. Restart the process to evaluate an edited ES module again.
+
+On Node.js 22.18.0, reusing an ES module that threw during evaluation can obscure the original configuration error. Calling `loadConfigSync` again, or after `loadConfig`, can report an internal module-status assertion. Calling `loadConfig` after `loadConfigSync` can report an uninitialized-binding error from the runtime. These are symptoms of an [upstream Node.js module-cache bug](https://github.com/nodejs/node/issues/58945).
+
+For applications that reuse failed configuration modules, use Node.js 22.19.0 or newer in the 22.x series, or Node.js 24.5.0 or newer. The [upstream fix](https://github.com/nodejs/node/pull/58957) is included in [Node.js 22.19.0](https://nodejs.org/en/blog/release/v22.19.0) and [Node.js 24.5.0](https://nodejs.org/en/blog/release/v24.5.0); it preserves the original evaluation error when the failed module is loaded again.
+
 #### `defineConfig(config)`
 
 Type-safe helper for creating configuration files.
@@ -982,10 +992,12 @@ console.log(defaultConfig.testFilePatterns);
 
 #### `createIsTestFile(patterns)` / `isTestFile`
 
-Creates a custom test file detection function from glob patterns, or use the default `isTestFile`.
+Use `isTestFile` for the default patterns or `createIsTestFile` to supply your own. In v5, both detectors and custom `IsTestFileFn` callbacks take an absolute path string. If your callback previously called `sourceFile.getFilePath()`, use the path argument directly.
 
 ```typescript
 import { analyzeProject, createIsTestFile, isTestFile } from "ts-unused";
+
+isTestFile("/work/project/src/example.test.ts"); // true
 
 // Use default test file detection
 const defaultResults = await analyzeProject("./tsconfig.json", undefined, undefined, { isTestFile });
@@ -1038,7 +1050,7 @@ import type {
   ExportKind, // "function" | "class" | "interface" | "type" | ...
   Severity, // "error" | "warning" | "info"
   CommentKind, // "todo" | "ignore"
-  IsTestFileFn, // (sourceFile: SourceFile) => boolean
+  IsTestFileFn, // (absoluteFilePath: string) => boolean
   IPropertyUsageResult, // Result of property usage check
 } from "ts-unused";
 ```

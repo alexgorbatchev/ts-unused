@@ -11,14 +11,18 @@ const USAGE_SOURCE_RANKS = {
  * match the path relative to the tsconfig directory, like `ignoreFilePatterns`.
  */
 export function createClassifyUsageSource(isTestFile, storyFilePatterns, tsConfigDir) {
+    const sources = new Map();
     return (sourceFile) => {
-        if (isTestFile(sourceFile)) {
-            return USAGE_SOURCE.TEST;
-        }
-        if (matchesFilePattern(path.relative(tsConfigDir, sourceFile.getFilePath()), storyFilePatterns)) {
-            return USAGE_SOURCE.STORY;
-        }
-        return USAGE_SOURCE.PRODUCTION;
+        const cached = sources.get(sourceFile);
+        if (cached)
+            return cached;
+        const source = isTestFile(sourceFile)
+            ? USAGE_SOURCE.TEST
+            : matchesFilePattern(path.relative(tsConfigDir, sourceFile), storyFilePatterns)
+                ? USAGE_SOURCE.STORY
+                : USAGE_SOURCE.PRODUCTION;
+        sources.set(sourceFile, source);
+        return source;
     };
 }
 /**

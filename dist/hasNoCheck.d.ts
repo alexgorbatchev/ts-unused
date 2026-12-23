@@ -1,2 +1,1 @@
-import type { SourceFile } from "ts-morph";
-export declare function hasNoCheck(sourceFile: SourceFile): boolean;
+export declare function hasNoCheck(fullText: string): boolean;

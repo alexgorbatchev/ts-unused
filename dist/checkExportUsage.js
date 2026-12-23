@@ -1,35 +1,34 @@
 import { COMMENT_KIND, EXPORT_KIND, SEVERITY, USAGE_SOURCE } from "./constants.js";
 import path from "node:path";
-import { Node, VariableDeclarationKind } from "ts-morph";
+import { NodeFlags, isFunctionDeclaration, isClassDeclaration, isInterfaceDeclaration, isTypeAliasDeclaration, isEnumDeclaration, isModuleDeclaration, isVariableDeclaration, isVariableDeclarationList, isVariableStatement, isStringLiteral, } from "typescript/ast";
 import { classifyExportReferences } from "./classifyExportReferences.js";
 import { extractTodoComment, extractIgnoreComment } from "./extractTodoComment.js";
-import { getWholeNamespaceImporters } from "./getWholeNamespaceImporters.js";
 import { matchesPattern } from "./patternMatcher.js";
 import { isUsageSourceAtLeast } from "./usageSourceUtils.js";
+import { getReferenceLocation } from "./findNativeReferenceNodes.js";
 function getExportKind(declaration) {
-    if (Node.isFunctionDeclaration(declaration)) {
+    if (isFunctionDeclaration(declaration)) {
         return EXPORT_KIND.FUNCTION;
     }
-    if (Node.isClassDeclaration(declaration)) {
+    if (isClassDeclaration(declaration)) {
         return EXPORT_KIND.CLASS;
     }
-    if (Node.isInterfaceDeclaration(declaration)) {
+    if (isInterfaceDeclaration(declaration)) {
         return EXPORT_KIND.INTERFACE;
     }
-    if (Node.isTypeAliasDeclaration(declaration)) {
+    if (isTypeAliasDeclaration(declaration)) {
         return EXPORT_KIND.TYPE;
     }
-    if (Node.isEnumDeclaration(declaration)) {
+    if (isEnumDeclaration(declaration)) {
         return EXPORT_KIND.ENUM;
     }
-    if (Node.isModuleDeclaration(declaration)) {
+    if (isModuleDeclaration(declaration)) {
         return EXPORT_KIND.NAMESPACE;
     }
-    if (Node.isVariableDeclaration(declaration)) {
-        const parent = declaration.getParent();
-        if (Node.isVariableDeclarationList(parent)) {
-            const declarationKind = parent.getDeclarationKind();
-            if (declarationKind === VariableDeclarationKind.Const) {
+    if (isVariableDeclaration(declaration)) {
+        const parent = declaration.parent;
+        if (isVariableDeclarationList(parent)) {
+            if (parent.flags & NodeFlags.Const) {
                 return EXPORT_KIND.CONST;
             }
         }
@@ -39,19 +38,19 @@ function getExportKind(declaration) {
 }
 /** Comments above `export const name = ...` belong to the variable statement, not its declaration. */
 function getCommentNode(declaration) {
-    if (Node.isVariableDeclaration(declaration)) {
-        return declaration.getVariableStatement() ?? declaration;
+    if (isVariableDeclaration(declaration)) {
+        return isVariableStatement(declaration.parent.parent) ? declaration.parent.parent : declaration;
     }
     return declaration;
 }
 function getNameNode(declaration) {
-    if (Node.isFunctionDeclaration(declaration) ||
-        Node.isClassDeclaration(declaration) ||
-        Node.isInterfaceDeclaration(declaration) ||
-        Node.isTypeAliasDeclaration(declaration) ||
-        Node.isEnumDeclaration(declaration) ||
-        Node.isVariableDeclaration(declaration)) {
-        return declaration.getNameNode();
+    if (isFunctionDeclaration(declaration) ||
+        isClassDeclaration(declaration) ||
+        isInterfaceDeclaration(declaration) ||
+        isTypeAliasDeclaration(declaration) ||
+        isEnumDeclaration(declaration) ||
+        isVariableDeclaration(declaration)) {
+        return declaration.name;
     }
     return undefined;
 }
@@ -59,17 +58,17 @@ function getNameNode(declaration) {
  * Checks if a declaration is a module augmentation (declare module "...").
  */
 function isModuleAugmentation(declaration) {
-    if (Node.isModuleDeclaration(declaration)) {
+    if (isModuleDeclaration(declaration)) {
         // Module augmentations have a string literal as name (e.g., "library-name")
-        const nameNode = declaration.getNameNode();
-        if (Node.isStringLiteral(nameNode)) {
+        const nameNode = declaration.name;
+        if (isStringLiteral(nameNode)) {
             return true;
         }
     }
     return false;
 }
-export function checkExportUsage(exportName, declarations, sourceFile, tsConfigDir, classifyUsageSource, options = {}) {
-    const { ignoreExports = [], ignoreModuleAugmentations = true, publicDeclarations } = options;
+export async function checkExportUsage(exportName, declarations, sourceFile, tsConfigDir, classifyUsageSource, options) {
+    const { ignoreExports = [], ignoreModuleAugmentations = true, publicDeclarations, findReferences, wholeNamespaceImporters, } = options;
     const firstDeclaration = declarations[0];
     if (!firstDeclaration) {
         return null;
@@ -78,7 +77,7 @@ export function checkExportUsage(exportName, declarations, sourceFile, tsConfigD
     if (ignoreExports.length > 0 && matchesPattern(exportName, ignoreExports)) {
         return null;
     }
-    const relativePath = path.relative(tsConfigDir, sourceFile.getFilePath());
+    const relativePath = path.relative(tsConfigDir, sourceFile.fileName);
     // In package mode, check if this export is part of the public API
     if (publicDeclarations && declarations.some((declaration) => publicDeclarations.has(declaration))) {
         return null;
@@ -89,22 +88,22 @@ export function checkExportUsage(exportName, declarations, sourceFile, tsConfigD
     }
     // Only report symbols defined in this file, not re-exports
     const declarationSourceFile = firstDeclaration.getSourceFile();
-    if (declarationSourceFile.getFilePath() !== sourceFile.getFilePath()) {
+    if (declarationSourceFile.fileName !== sourceFile.fileName) {
         return null;
     }
-    if (!Node.isReferenceFindable(firstDeclaration)) {
+    if (!getReferenceLocation(firstDeclaration)) {
         return null;
     }
     // Count usages by file type; export and import specifiers only name the export, and a namespace import used as a
     // whole value counts once for every export of the module. Usage from files at least as close to production as the
     // declaring file keeps the export alive: stories keep story-file exports alive, but not production exports.
-    const declarationSource = classifyUsageSource(sourceFile);
+    const declarationSource = classifyUsageSource(sourceFile.fileName);
     let liveReferences = 0;
     let storyReferences = 0;
     let testReferences = 0;
     const usageFiles = [
-        ...classifyExportReferences(firstDeclaration).usages.map((reference) => reference.getSourceFile()),
-        ...getWholeNamespaceImporters(sourceFile),
+        ...classifyExportReferences(await findReferences(firstDeclaration)).usages.map((reference) => reference.getSourceFile().fileName),
+        ...(wholeNamespaceImporters?.(sourceFile) ?? []),
     ];
     for (const usageFile of usageFiles) {
         const usageSource = classifyUsageSource(usageFile);
@@ -140,14 +139,12 @@ export function checkExportUsage(exportName, declarations, sourceFile, tsConfigD
     // Get the name node for accurate position highlighting
     const nameNode = getNameNode(firstDeclaration);
     const positionNode = nameNode || firstDeclaration;
-    const startPos = positionNode.getStart();
-    const lineStartPos = positionNode.getStartLinePos();
-    const character = startPos - lineStartPos + 1;
+    const character = sourceFile.getLineAndCharacterOfPosition(positionNode.getStart(sourceFile)).character + 1;
     const endCharacter = character + exportName.length;
     const result = {
         filePath: relativePath,
         exportName,
-        line: firstDeclaration.getStartLineNumber(),
+        line: sourceFile.getLineAndCharacterOfPosition(firstDeclaration.getStart(sourceFile)).line + 1,
         character,
         endCharacter,
         kind,

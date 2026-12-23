@@ -1,24 +1,23 @@
-import { Node } from "ts-morph";
+import { isArrayLiteralExpression, isAsExpression, isFunctionDeclaration, isIdentifier, isObjectLiteralExpression, isParenthesizedExpression, isPropertyAssignment, isRegularExpressionLiteral, isSatisfiesExpression, isSpreadAssignment, isStringLiteral, isVariableDeclaration, } from "typescript/ast";
 const NAMED_EXPORTS_ORDER = "__namedExportsOrder";
 function isStoryFilterKey(name) {
     return name === "includeStories" || name === "excludeStories";
 }
 /** Removes the wrappers Storybook looks through around the meta object: `as`, `satisfies`, and parentheses. */
 function unwrapExpression(node) {
-    if (Node.isAsExpression(node) || Node.isSatisfiesExpression(node) || Node.isParenthesizedExpression(node)) {
-        return unwrapExpression(node.getExpression());
+    if (isAsExpression(node) || isSatisfiesExpression(node) || isParenthesizedExpression(node)) {
+        return unwrapExpression(node.expression);
     }
     return node;
 }
 /** Finds the object literal of the default export, directly or through the variable it names. */
-function getMetaObject(sourceFile) {
-    const declaration = sourceFile.getExportedDeclarations().get("default")?.[0];
+function getMetaObject(declaration) {
     if (!declaration) {
         return undefined;
     }
-    const initializer = Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : declaration;
+    const initializer = isVariableDeclaration(declaration) ? declaration.initializer : declaration;
     const meta = initializer ? unwrapExpression(initializer) : undefined;
-    return Node.isObjectLiteralExpression(meta) ? meta : undefined;
+    return meta && isObjectLiteralExpression(meta) ? meta : undefined;
 }
 /**
  * Parses an `includeStories` / `excludeStories` value the way Storybook's indexer does (`parseIncludeExclude` in
@@ -26,18 +25,24 @@ function getMetaObject(sourceFile) {
  * literal. Returns undefined for anything else, which Storybook rejects.
  */
 function parseStoryDescriptor(node) {
+    if (!node)
+        return undefined;
     try {
-        if (Node.isArrayLiteralExpression(node)) {
-            const elements = node.getElements();
-            return elements.every((element) => Node.isStringLiteral(element))
-                ? elements.map((element) => element.getLiteralValue())
-                : undefined;
+        if (isArrayLiteralExpression(node)) {
+            const names = [];
+            for (const element of node.elements) {
+                if (!isStringLiteral(element))
+                    return undefined;
+                names.push(element.text);
+            }
+            return names;
         }
-        if (Node.isStringLiteral(node)) {
-            return new RegExp(node.getLiteralValue());
+        if (isStringLiteral(node)) {
+            return new RegExp(node.text);
         }
-        if (Node.isRegularExpressionLiteral(node)) {
-            return node.getLiteralValue();
+        if (isRegularExpressionLiteral(node)) {
+            const end = node.text.lastIndexOf("/");
+            return new RegExp(node.text.slice(1, end), node.text.slice(end + 1));
         }
     }
     catch {
@@ -50,23 +55,21 @@ function parseStoryDescriptor(node) {
  * identifier keys are read, so spreads and quoted keys are skipped. Returns an empty filter, which makes every
  * named export a story, when the default export is not an object literal or a filter value cannot be read.
  */
-function readStoryFilter(sourceFile) {
-    const meta = getMetaObject(sourceFile);
+function readStoryFilter(declaration) {
+    const meta = getMetaObject(declaration);
     if (!meta) {
         return {};
     }
     const filter = {};
-    for (const property of meta.getProperties()) {
-        if (Node.isSpreadAssignment(property) || !Node.isIdentifier(property.getNameNode())) {
+    for (const property of meta.properties) {
+        if (isSpreadAssignment(property) || !isIdentifier(property.name)) {
             continue;
         }
-        const name = property.getName();
+        const name = property.name.text;
         if (!isStoryFilterKey(name)) {
             continue;
         }
-        const descriptor = Node.isPropertyAssignment(property)
-            ? parseStoryDescriptor(property.getInitializer())
-            : undefined;
+        const descriptor = isPropertyAssignment(property) ? parseStoryDescriptor(property.initializer) : undefined;
         if (!descriptor) {
             return {};
         }
@@ -83,14 +86,14 @@ function matchesStoryDescriptor(exportName, descriptor) {
  * variables and functions as stories (types, classes, and enums are not), keeping those that `includeStories`
  * matches, when set, and that `excludeStories` does not match, as Storybook's `isExportStory` does.
  */
-export function createIsCsfExport(sourceFile) {
-    const { includeStories, excludeStories } = readStoryFilter(sourceFile);
+export function createIsCsfExport(declaration) {
+    const { includeStories, excludeStories } = readStoryFilter(declaration);
     return (exportName, declarations) => {
         if (exportName === "default" || exportName === NAMED_EXPORTS_ORDER) {
             return true;
         }
         const declaration = declarations[0];
-        if (!Node.isVariableDeclaration(declaration) && !Node.isFunctionDeclaration(declaration)) {
+        if (!declaration || (!isVariableDeclaration(declaration) && !isFunctionDeclaration(declaration))) {
             return false;
         }
         return ((!includeStories || matchesStoryDescriptor(exportName, includeStories)) &&

@@ -1,10 +1,5 @@
-import type { Project, SourceFile } from "ts-morph";
-export interface IPackageEntryPoints {
-    /** Every entry target listed in package.json (e.g., "./dist/index.js", "./dist/index.d.ts") */
-    targets: string[];
-    /** The project source files the entry targets resolve to */
-    sourceFiles: SourceFile[];
-}
+import type { SourceFile } from "typescript/ast";
+import type { Project } from "typescript/async";
 /**
  * Finds package.json by walking up from the given directory.
  * @param startDir - The directory to start searching from
@@ -21,7 +16,6 @@ export declare function resolveDistToSource(distPath: string, packageDir: string
  */
 export declare function getPackageEntryTargets(packageJsonPath: string): string[];
 /**
- * Parses package.json and resolves its entry targets to the project source files they are built from.
- * Targets that resolve to no project source file (e.g. stylesheets) are left out of `sourceFiles`.
+ * Resolves package entry targets to the project source files they are built from.
  */
-export declare function resolvePackageEntryPoints(packageJsonPath: string, project: Project, projectFiles: SourceFile[], packageEntryPointSources?: Record<string, string>): IPackageEntryPoints;
+export declare function resolvePackageEntryPoints(packageDir: string, targets: string[], project: Project, configPath: string, projectFiles: SourceFile[], packageEntryPointSources?: Record<string, string>): Promise<SourceFile[]>;

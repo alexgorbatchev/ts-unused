@@ -1,4 +1,4 @@
-import { Node, type SourceFile } from "ts-morph";
+import { type Node } from "typescript/ast";
 /** Whether an export of a story file is read by Storybook. */
 export type IsCsfExportFn = (exportName: string, declarations: readonly Node[]) => boolean;
 /**
@@ -7,4 +7,4 @@ export type IsCsfExportFn = (exportName: string, declarations: readonly Node[]) 
  * variables and functions as stories (types, classes, and enums are not), keeping those that `includeStories`
  * matches, when set, and that `excludeStories` does not match, as Storybook's `isExportStory` does.
  */
-export declare function createIsCsfExport(sourceFile: SourceFile): IsCsfExportFn;
+export declare function createIsCsfExport(declaration: Node | undefined): IsCsfExportFn;

@@ -4,8 +4,8 @@ import { toComparablePath } from "./mapBuildOutputsToSources.js";
 export function resolvePackageEntryPointSources(packageDir, targets, projectFiles, packageEntryPointSources) {
     const targetPaths = new Set(targets.map((target) => toComparablePath(path.resolve(packageDir, target))));
     const eligibleSources = new Map(projectFiles
-        .filter((sourceFile) => !sourceFile.isDeclarationFile() && !sourceFile.isInNodeModules())
-        .map((sourceFile) => [toComparablePath(sourceFile.getFilePath()), sourceFile]));
+        .filter((sourceFile) => !sourceFile.isDeclarationFile && !sourceFile.fileName.split(path.sep).includes("node_modules"))
+        .map((sourceFile) => [toComparablePath(sourceFile.fileName), sourceFile]));
     const sources = new Map();
     for (const [target, source] of Object.entries(packageEntryPointSources)) {
         const targetPath = toComparablePath(path.resolve(packageDir, target));
