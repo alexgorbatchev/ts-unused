@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { mapBuildOutputsToSources, toComparablePath } from "./mapBuildOutputsToSources.js";
+import { resolvePackageEntryPointSources } from "./resolvePackageEntryPointSources.js";
 const ENTRY_FIELDS = ["main", "module", "types", "typings", "exports"];
 /**
  * Finds package.json by walking up from the given directory.
@@ -100,18 +101,19 @@ export function getPackageEntryTargets(packageJsonPath) {
  * Parses package.json and resolves its entry targets to the project source files they are built from.
  * Targets that resolve to no project source file (e.g. stylesheets) are left out of `sourceFiles`.
  */
-export function resolvePackageEntryPoints(packageJsonPath, project, projectFiles) {
+export function resolvePackageEntryPoints(packageJsonPath, project, projectFiles, packageEntryPointSources = {}) {
     const packageDir = path.dirname(packageJsonPath);
     const targets = getPackageEntryTargets(packageJsonPath);
+    const explicitSources = resolvePackageEntryPointSources(packageDir, targets, projectFiles, packageEntryPointSources);
     const outputsToSources = mapBuildOutputsToSources(project, projectFiles);
     const sourceFiles = new Set();
     for (const target of targets) {
         const targetPath = path.resolve(packageDir, target);
         const directSourceFile = project.getSourceFile(targetPath);
         const conventionalSourcePath = resolveDistToSource(target, packageDir);
-        // Prefer the tsconfig build layout, then a target that is itself a project source file,
-        // then the conventional dist -> src mapping
-        const sourceFile = outputsToSources.get(toComparablePath(targetPath)) ??
+        // Explicit mappings take precedence over automatic build and source layouts.
+        const sourceFile = explicitSources.get(toComparablePath(targetPath)) ??
+            outputsToSources.get(toComparablePath(targetPath)) ??
             (directSourceFile && !directSourceFile.isDeclarationFile() && !directSourceFile.isInNodeModules()
                 ? directSourceFile
                 : undefined) ??

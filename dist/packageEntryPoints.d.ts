@@ -24,4 +24,4 @@ export declare function getPackageEntryTargets(packageJsonPath: string): string[
  * Parses package.json and resolves its entry targets to the project source files they are built from.
  * Targets that resolve to no project source file (e.g. stylesheets) are left out of `sourceFiles`.
  */
-export declare function resolvePackageEntryPoints(packageJsonPath: string, project: Project, projectFiles: SourceFile[]): IPackageEntryPoints;
+export declare function resolvePackageEntryPoints(packageJsonPath: string, project: Project, projectFiles: SourceFile[], packageEntryPointSources?: Record<string, string>): IPackageEntryPoints;

@@ -1,6 +1,6 @@
 {
   "name": "ts-unused",
-  "version": "3.7.2",
+  "version": "3.8.0",
   "description": "Find unused exports and properties in TypeScript projects",
   "repository": {
     "type": "git",
@@ -22,31 +22,17 @@
     "dist"
   ],
   "type": "module",
-  "scripts": {
-    "clean": "rm -rf dist",
-    "build:cli": "bun build src/cli.ts --outdir dist --target node --external ts-morph --external typescript --minify --sourcemap=external",
-    "build:lib": "tsgo --project tsconfig.build.json",
-    "build": "bun clean && bun build:cli && bun build:lib",
-    "typecheck": "tsgo --noEmit",
-    "lint": "typescript-ai-policy check && bun run lint:unused",
-    "lint:unused": "bun run src/cli.ts check tsconfig.json",
-    "format": "oxfmt .",
-    "fix": "bun run format && typescript-ai-policy fix-semantic src",
-    "sanity-check": "bun run scripts/sanity-check.ts",
-    "ci": "bun lint && bun test && bun run build && bun sanity-check --no-build",
-    "cli": "bun run src/cli.ts"
-  },
+  "packageManager": "bun@1.4.3",
   "devDependencies": {
-    "@alexgorbatchev/typescript-ai-policy": "^12.0.0",
-    "@types/bun": "^1.4.3",
-    "@types/node": "^26.0.0",
+    "@alexgorbatchev/typescript-ai-policy": "^14.0.1",
+    "@types/bun": "^1.4.4",
+    "@types/node": "^26.6.5",
     "@types/react": "19.3.0",
-    "@typescript/native-preview": "^7.0.0-dev.20260622.1",
-    "oxfmt": "^0.56.0",
-    "oxlint": "^1.71.0"
+    "@typescript/native-preview": "^7.0.0-dev.20260707.2",
+    "oxfmt": "^0.74.0",
+    "oxlint": "^1.89.0"
   },
   "dependencies": {
-    "ts-morph": "^28.0.0",
-    "typescript": "6.0.3"
+    "ts-morph": "^28.0.0"
   }
 }

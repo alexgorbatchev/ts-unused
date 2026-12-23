@@ -112,6 +112,15 @@ export interface IUnusedConfig {
      * @default false
      */
     packageMode?: boolean;
+    /**
+     * Maps explicit package.json entry targets to their source entry files when a
+     * bundler renames outputs. Relative paths resolve from the package directory.
+     * Sources must be included by the analyzed tsconfig, not declarations or dependencies.
+     * Explicit mappings take precedence over automatic resolution and require packageMode.
+     *
+     * @default {}
+     */
+    packageEntryPointSources?: Record<string, string>;
 }
 /**
  * Default configuration values.

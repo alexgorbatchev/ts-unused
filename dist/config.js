@@ -17,6 +17,7 @@ export const defaultConfig = {
     analyzeDuplicateTypes: true,
     detectUnusedFiles: true,
     packageMode: false,
+    packageEntryPointSources: {},
 };
 /**
  * Helper function for creating a strongly-typed configuration file.
@@ -70,6 +71,23 @@ function deepMerge(target, source) {
  * @returns Complete configuration with all options
  */
 export function mergeConfig(userConfig) {
+    const { packageEntryPointSources: sources, ...options } = userConfig;
+    if (sources !== undefined) {
+        if (sources === null ||
+            typeof sources !== "object" ||
+            Array.isArray(sources) ||
+            (Object.getPrototypeOf(sources) !== Object.prototype && Object.getPrototypeOf(sources) !== null)) {
+            throw new Error("packageEntryPointSources must be a record of package targets to source paths.");
+        }
+        for (const [target, source] of Object.entries(sources)) {
+            if (!target.trim() || typeof source !== "string" || !source.trim()) {
+                throw new Error(`packageEntryPointSources mapping '${target}' must have a non-empty target and source path.`);
+            }
+        }
+        if (Object.keys(sources).length > 0 && !userConfig.packageMode) {
+            throw new Error("packageEntryPointSources requires packageMode: true.");
+        }
+    }
     const severities = Object.values(RULE_SEVERITY);
     const ruleNames = Object.values(RULE_NAME);
     for (const [rule, severity] of Object.entries(userConfig.rules ?? {})) {
@@ -80,5 +98,5 @@ export function mergeConfig(userConfig) {
             throw new Error(`Invalid severity for rule '${rule}': ${String(severity)}. Expected ${RULE_SEVERITY.OFF}, ${SEVERITY.INFO}, ${SEVERITY.WARNING}, or ${SEVERITY.ERROR}.`);
         }
     }
-    return deepMerge(defaultConfig, userConfig);
+    return { ...deepMerge(defaultConfig, options), packageEntryPointSources: { ...sources } };
 }
