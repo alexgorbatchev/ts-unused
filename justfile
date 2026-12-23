@@ -52,6 +52,42 @@ build-lib *args:
 
 build: clean build-cli build-lib
 
+# Push the files npm would publish as a commit on the `package` branch and print its SHA, which apps install by
+package-commit: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git fetch --quiet origin main
+    if [[ -n "$(git status --porcelain)" ]] || ! git merge-base --is-ancestor HEAD origin/main; then
+        echo "package-commit: commit the change and push it to main first" >&2
+        exit 1
+    fi
+    git_dir="$(git rev-parse --absolute-git-dir)"
+    scratch="$(mktemp -d)"
+    trap 'rm -rf "$scratch"' EXIT
+    mkdir "$scratch/files"
+    npm pack --silent --ignore-scripts --pack-destination "$scratch" >/dev/null
+    tar -xzf "$scratch"/*.tgz -C "$scratch/files" --strip-components=1
+    # Release tags own the version; the checked-in manifest does not follow them.
+    version="$(git describe --tags --abbrev=0 --match 'v*')"
+    version="${version#v}"
+    (cd "$scratch/files" && npm pkg set version="$version")
+    export GIT_INDEX_FILE="$scratch/index"
+    git -C "$scratch/files" --git-dir="$git_dir" --work-tree=. add --all --force .
+    tree="$(git write-tree)"
+    unset GIT_INDEX_FILE
+    parent="$(git ls-remote origin refs/heads/package | cut -f1)"
+    if [[ -n "$parent" ]]; then
+        git fetch --quiet origin package
+        if [[ "$(git rev-parse "$parent^{tree}")" == "$tree" ]]; then
+            echo "$parent"
+            exit 0
+        fi
+    fi
+    message="$version from $(git rev-parse HEAD)"
+    commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "$message")"
+    git push --quiet origin "$commit:refs/heads/package"
+    echo "$commit"
+
 # Exercise the built fix command against the tracked fixture and restore it
 sanity-check *args:
     bun run scripts/sanity-check.ts "$@"
