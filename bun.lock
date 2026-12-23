@@ -9,7 +9,7 @@
         "yargs": "18.2.0",
       },
       "devDependencies": {
-        "@alexgorbatchev/typescript-ai-policy": "^14.0.1",
+        "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#c8c6d6552433d353c81bf44072d888decdb5ccec",
         "@types/bun": "^1.4.4",
         "@types/node": "^26.6.5",
         "@types/react": "19.3.0",
@@ -20,7 +20,7 @@
     },
   },
   "packages": {
-    "@alexgorbatchev/typescript-ai-policy": ["@alexgorbatchev/typescript-ai-policy@14.0.1", "", { "dependencies": { "commander": "^15.0.0", "minimatch": "^10.2.6", "package-manager-detector": "^1.9.0" }, "peerDependencies": { "@typescript/native": "^7.0.2", "oxfmt": ">=0.49.0 <1.0.0", "oxlint": "^1.64.0", "typescript": ">=6.0.2" }, "optionalPeers": ["@typescript/native", "typescript"], "bin": { "typescript-ai-policy": "dist/bin/typescript-ai-policy.js" } }, "sha512-qkFp9Qaw9mDCBmfNSTz5BCKuhIOOTsGbt8adUzq02AeO/VSak4Aby6PDYZ8b5XtHklDVeyFOcI4agf6vh3es8A=="],
+    "@alexgorbatchev/typescript-ai-policy": ["@alexgorbatchev/typescript-ai-policy@github:alexgorbatchev/typescript-ai-policy#c8c6d65", { "dependencies": { "commander": "^15.0.0", "minimatch": "^10.2.6", "package-manager-detector": "^1.9.0" }, "peerDependencies": { "@typescript/native": "^7.0.2", "oxfmt": ">=0.49.0 <1.0.0", "oxlint": "^1.64.0", "typescript": ">=6.0.2" }, "optionalPeers": ["@typescript/native", "typescript"], "bin": { "typescript-ai-policy": "./dist/bin/typescript-ai-policy.js" } }, "alexgorbatchev-typescript-ai-policy-c8c6d65", "sha512-lNtwlJJzu2FH13No93yJyiBvcKhGXzZm/8YiXMP1bMDTt+Vme7cXSpT7HA9MEsQX6+Xuuxb5TLtkPtVXBuHQMg=="],
 
     "@oxfmt/binding-android-arm-eabi": ["@oxfmt/binding-android-arm-eabi@0.74.0", "", { "os": "android", "cpu": "arm" }, "sha512-xxQwrf5EPI5zxvuCTW8r6tzCTjPQ+h6+HqJ0iRKRy2zS1yBllt/xLVjoIyUc+FnR7g0a5g1SZv2yyDYhTItLbA=="],
 
