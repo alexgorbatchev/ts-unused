@@ -10,8 +10,8 @@ import { type IUnusedConfig } from "./config.js";
  */
 export declare function loadConfig(targetDir: string, configPath?: string): Promise<Required<IUnusedConfig>>;
 /**
- * Synchronous version of loadConfig for backward compatibility.
- * Uses Bun's sync import capabilities.
+ * Synchronous version of loadConfig using the runtime's module loader.
+ * Supports Node.js and Bun configurations without top-level await.
  *
  * @param targetDir - The directory to look for the config file
  * @param configPath - Optional explicit path to config file

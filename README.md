@@ -69,6 +69,8 @@ A CLI tool that analyzes TypeScript projects to find unused exports and unused p
 
 ## Installation
 
+Requires Node.js 22.18 or newer in the 22.x series, or 23.6 and newer (`^22.18.0 || >=23.6.0`). The installed package is also tested with Bun 1.4.3.
+
 ```bash
 npm install -g ts-unused
 # or
@@ -126,6 +128,8 @@ ts-unused ./tsconfig.json --config ./custom.config.ts
 Create an `unused.config.ts` file in your project root (same directory as `tsconfig.json`) to customize the analysis behavior.
 
 Both `check` and `fix` use this configuration, including ignore patterns, enabled analyses, test-file patterns, and package mode. Use `--config <path>` with either command to select a different configuration file.
+
+Configuration files use the runtime's native loader. Under Node.js, use [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping); enums, parameter properties, and tsconfig path aliases are not supported by native type stripping. The CLI loads configuration synchronously, so its configuration cannot use top-level `await`.
 
 ### Example Configuration
 
@@ -265,11 +269,20 @@ Ignored files are skipped entirely: they produce no findings in any analysis (un
 ### CLI Options
 
 ```bash
-ts-unused [command] <path-to-tsconfig.json> [options]
-
-Options:
-  --config, -c <path>  Path to configuration file (default: unused.config.ts in project dir)
+ts-unused [check] [project] [file] [options]
+ts-unused fix [project] [options]
 ```
+
+`project` is a tsconfig file or a directory containing `tsconfig.json`. With an explicit command or configuration option, omitting `project` selects the current directory. A bare invocation prints usage and exits with code 1. `file` limits `check` findings to that file; `fix` accepts no target-file operand.
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--config <path>` | `-c` | `unused.config.ts` in the project directory | Select configuration; explicit relative paths resolve from the working directory. Repeated options use the last value. |
+| `--help` | `-h` | `false` | Print command help and exit successfully without loading configuration or the project. |
+
+Options can appear before or after the command and paths. Help takes precedence over argument errors, including a missing `--config` value. Unknown options, missing or empty configuration values, and excess operands fail before configuration loading, analysis, or file modification; diagnostics go to stderr with a help hint.
+
+Operands after `--` are rejected. For a path beginning with `-`, use an explicit relative path such as `./--help`; use `--config=./--help` for configuration. `--config=--help` names a literal configuration path and does not request help.
 
 ### CI/CD and Automation Support
 
@@ -277,8 +290,8 @@ Options:
 
 #### Exit Codes
 
-- **`0`**: Executed successfully with no `ERROR` severity violations.
-- **`1`**: Executed successfully but found one or more `ERROR` severity violations (e.g., completely unused files, unused exports, unused properties, or never-returned types).
+- **`0`**: Printed help, completed `fix`, or completed `check` with no `ERROR` severity violations.
+- **`1`**: Invalid arguments, no arguments, a runtime failure, or one or more `ERROR` severity violations from `check` (e.g., completely unused files, unused exports, unused properties, or never-returned types).
 
 #### Interactive Progress Bar Suppression
 
@@ -791,15 +804,15 @@ bun add ts-unused
 import path from "node:path";
 import { analyzeProject, loadConfigSync, formatResults } from "ts-unused";
 
-// Given a project root with unused.config.ts
-const projectRoot = "/path/to/your/project";
+// Run from a project root with tsconfig.json and unused.config.ts
+const projectRoot = path.resolve(".");
 const tsConfigPath = path.join(projectRoot, "tsconfig.json");
 
 // Load config from unused.config.ts (auto-detected in project directory)
-const config = loadConfigSync(tsConfigPath);
+const config = loadConfigSync(projectRoot);
 
 // Analyze with config
-const results = analyzeProject(tsConfigPath, undefined, undefined, { config });
+const results = await analyzeProject(tsConfigPath, undefined, undefined, { config });
 
 // Format and print results (same output as CLI)
 const output = formatResults(results, projectRoot);
@@ -823,7 +836,7 @@ const options: IAnalyzeProjectOptions = {
   },
 };
 
-const results: IAnalysisResults = analyzeProject(
+const results: IAnalysisResults = await analyzeProject(
   "./tsconfig.json",
   (current, total, filePath) => console.log(`Processing ${current}/${total}: ${filePath}`),
   undefined, // targetFilePath - analyze all files
@@ -842,9 +855,11 @@ console.log(`Found ${results.duplicateTypes?.length ?? 0} duplicate types`);
 - `tsConfigPath` - Path to tsconfig.json
 - `onProgress` - Optional callback for progress updates
 - `targetFilePath` - Optional path to analyze a single file
-- `options` - Optional `IAnalyzeProjectOptions` object with `config` and/or `isTestFile`
+- `options` - Optional `IAnalyzeProjectOptions` object with `config` and/or `isTestFile`; also accepts a custom test file detection function directly. `isTestFile` overrides `config.testFilePatterns`.
 
-**Returns:** `IAnalysisResults` object with arrays of findings
+The library uses defaults when `config` is omitted. Load configuration explicitly with `loadConfig` or `loadConfigSync` and pass it through `options.config`.
+
+**Returns:** `Promise<IAnalysisResults>`, resolving to an object with arrays of findings
 
 #### `fixProject(tsConfigPath, onProgress?, options?)`
 
@@ -874,7 +889,7 @@ console.log(`Skipped ${results.skippedFiles.length} files (git changes)`);
 
 The library uses defaults when `config` is omitted. Pass configuration explicitly; automatic config-file loading is handled by the CLI.
 
-**Returns:** `IFixResults` object with counts and lists of changes
+**Returns:** `Promise<IFixResults>`, resolving to an object with counts and lists of changes
 
 #### `formatResults(results, tsConfigDir)`
 
@@ -883,27 +898,44 @@ Formats analysis results into a human-readable string (same format as CLI output
 ```typescript
 import { analyzeProject, formatResults } from "ts-unused";
 
-const results = analyzeProject("./tsconfig.json");
+const results = await analyzeProject("./tsconfig.json");
 const formatted = formatResults(results, "./");
 console.log(formatted);
 ```
 
-#### `loadConfig(tsConfigPath)` / `loadConfigSync(tsConfigPath)`
+#### `loadConfig(targetDir, configPath?)` / `loadConfigSync(targetDir, configPath?)`
 
-Loads configuration from `unused.config.ts` in the project directory.
+Loads configuration from `unused.config.ts` in `targetDir` and merges it with the defaults. Pass the directory containing the configuration file, not the path to `tsconfig.json`.
 
 ```typescript
-import { loadConfig, loadConfigSync, type IUnusedConfig } from "ts-unused";
+import { analyzeProject, loadConfig, loadConfigSync, type IUnusedConfig } from "ts-unused";
 
-// Async version
-const config: IUnusedConfig = await loadConfig("./tsconfig.json");
+// Load unused.config.ts from the current project directory
+const config: Required<IUnusedConfig> = await loadConfig(".");
 
 // Sync version
-const configSync: IUnusedConfig = loadConfigSync("./tsconfig.json");
+const configSync: Required<IUnusedConfig> = loadConfigSync(".");
 
 // Use with analyzeProject
-const results = analyzeProject("./tsconfig.json", undefined, undefined, { config });
+const results = await analyzeProject("./tsconfig.json", undefined, undefined, { config });
 ```
+
+To select a different configuration file, pass its path as the second argument:
+
+```typescript
+import { loadConfig, loadConfigSync } from "ts-unused";
+
+// Load config/unused.config.ts relative to the current working directory
+const config = await loadConfig(".", "./config/unused.config.ts");
+const configSync = loadConfigSync(".", "./config/unused.config.ts");
+```
+
+**Parameters:**
+
+- `targetDir` - Directory to search for `unused.config.ts`; relative directories resolve from the current working directory.
+- `configPath` - Optional explicit configuration-file path, used instead of searching `targetDir`. Relative paths resolve from the current working directory, independently of `targetDir`.
+
+**Returns:** `loadConfig` returns `Promise<Required<IUnusedConfig>>`; `loadConfigSync` returns `Required<IUnusedConfig>`. Both return the defaults if the selected file does not exist and report an error if an existing file cannot be loaded. Use `loadConfig` for configurations that use top-level `await`; `loadConfigSync` requires a synchronously loadable configuration.
 
 #### `defineConfig(config)`
 
@@ -954,12 +986,12 @@ Creates a custom test file detection function from glob patterns, or use the def
 import { analyzeProject, createIsTestFile, isTestFile } from "ts-unused";
 
 // Use default test file detection
-isTestFile(sourceFile); // checks against default patterns
+const defaultResults = await analyzeProject("./tsconfig.json", undefined, undefined, { isTestFile });
 
 // Create custom test file detector
 const customIsTestFile = createIsTestFile(["**/*.test.ts", "**/*.spec.ts", "**/test/**"]);
 
-const results = analyzeProject("./tsconfig.json", undefined, undefined, {
+const results = await analyzeProject("./tsconfig.json", undefined, undefined, {
   isTestFile: customIsTestFile,
 });
 ```
@@ -986,13 +1018,13 @@ regex.test("src/utils.test.ts"); // true
 ```typescript
 import type {
   // Main result types
-  IAnalysisResults, // Return type of analyzeProject()
+  IAnalysisResults, // Resolved result of analyzeProject()
   IUnusedExportResult, // Individual unused export finding
   IUnusedPropertyResult, // Individual unused property finding
   INeverReturnedTypeResult, // Individual never-returned type finding
   IDuplicateTypeResult, // Duplicate declaration and the matching original
   ITypeLocation, // Name and source location of a type declaration
-  IFixResults, // Return type of fixProject()
+  IFixResults, // Resolved result of fixProject()
 
   // Configuration types
   IUnusedConfig, // Configuration options interface
