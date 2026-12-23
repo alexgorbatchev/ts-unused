@@ -1,8 +1,7 @@
 import { type IUnusedConfig } from "./config.js";
 /**
  * Loads configuration from the target directory.
- * Looks for `unused.config.ts` in the specified directory.
- * If not found, returns default configuration.
+ * Missing implicit `unused.config.ts` files use defaults; explicit paths must exist.
  *
  * @param targetDir - The directory to look for the config file
  * @param configPath - Optional explicit path to config file
@@ -12,6 +11,7 @@ export declare function loadConfig(targetDir: string, configPath?: string): Prom
 /**
  * Synchronous version of loadConfig using the runtime's module loader.
  * Supports Node.js and Bun configurations without top-level await.
+ * Missing implicit `unused.config.ts` files use defaults; explicit paths must exist.
  *
  * @param targetDir - The directory to look for the config file
  * @param configPath - Optional explicit path to config file
