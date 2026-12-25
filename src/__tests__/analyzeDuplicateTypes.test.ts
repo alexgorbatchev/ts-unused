@@ -1,11 +1,12 @@
 import { SEVERITY } from "../constants";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { API } from "typescript/async";
 import { loadProject } from "../loadProject";
 import { analyzeProject } from "../analyzeProject";
 import { formatResults } from "../formatResults";
+import { NativeTypeComparison } from "../NativeTypeComparison";
 
 const projectDir = path.resolve(".tmp/duplicate-types-tests");
 const configPath = path.join(projectDir, "tsconfig.json");
@@ -21,6 +22,38 @@ afterEach(async () => {
 });
 
 describe("duplicate types", () => {
+  test("skips structural comparisons for same-name and entirely derived buckets", async () => {
+    await Bun.write(
+      path.join(projectDir, "a.ts"),
+      'export interface Story { value: number } export interface Heading extends Record<"id", string> {}',
+    );
+    await Bun.write(
+      path.join(projectDir, "b.ts"),
+      'export interface Story { value: number } export interface Paragraph extends Record<"id", string> {}',
+    );
+    await expectNoDiagnostics(configPath);
+
+    using compare = spyOn(NativeTypeComparison.prototype, "compareDeclarations");
+    const results = await analyzeProject(configPath);
+    expect(results.duplicateTypes).toEqual([]);
+    expect(compare).not.toHaveBeenCalled();
+  });
+
+  test("keeps derived sources and same-name variants in mixed buckets", async () => {
+    await Bun.write(
+      path.join(projectDir, "a.ts"),
+      "declare const data: { id: string }; export type Forwarded = typeof data;",
+    );
+    await Bun.write(path.join(projectDir, "b.ts"), "export interface Story { id: number }");
+    await Bun.write(path.join(projectDir, "c.ts"), "export interface Story { id: string }");
+    await expectNoDiagnostics(configPath);
+
+    const results = await analyzeProject(configPath);
+    expect(results.duplicateTypes?.map((item) => [item.filePath, item.typeName, item.duplicateOf.typeName])).toEqual([
+      ["c.ts", "Story", "Forwarded"],
+    ]);
+  });
+
   test("recognizes direct aliases and projections as reuse of a single definition", async () => {
     await Bun.write(
       path.join(projectDir, "types.ts"),

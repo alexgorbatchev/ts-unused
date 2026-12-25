@@ -188,6 +188,30 @@ async function isAliasOfDefinition(
   return false;
 }
 
+async function groupEquivalentTypes(project: Project, candidates: ICandidate[]): Promise<ICandidate[][]> {
+  const groups: ICandidate[][] = [];
+  for (const candidate of candidates) {
+    let match: ICandidate[] | undefined;
+    for (const group of groups) {
+      const first = group[0]!;
+      if (
+        await new NativeTypeComparison(project.checker).compareDeclarations(
+          first.type,
+          candidate.type,
+          first.declaration.typeParameters ?? [],
+          candidate.declaration.typeParameters ?? [],
+        )
+      ) {
+        match = group;
+        break;
+      }
+    }
+    if (match) match.push(candidate);
+    else groups.push([candidate]);
+  }
+  return groups;
+}
+
 export async function analyzeNativeDuplicateTypes(
   project: Project,
   files: string[],
@@ -196,8 +220,7 @@ export async function analyzeNativeDuplicateTypes(
   scopeOf: DuplicateTypeScopeFn,
   targetFilePath?: string,
 ): Promise<IDuplicateTypeResult[]> {
-  const buckets = new Map<string, ICandidate[][]>();
-  const derived = new Set<ICandidate>();
+  const buckets = new Map<string, ICandidate[]>();
   for (const file of [...files].sort((left, right) => left.localeCompare(right))) {
     const source = await project.program.getSourceFile(file);
     if (!source) continue;
@@ -210,37 +233,24 @@ export async function analyzeNativeDuplicateTypes(
       const candidate = { declaration, type: types[index]!, location: getLocation(declaration, tsConfigDir) };
       // Declarations in different scopes never share a bucket, so they are never compared
       const key = JSON.stringify([scopeOf(file), await getBucketKey(candidate)]);
-      const groups = buckets.get(key) ?? [];
-      let matching = false;
-      for (const group of groups) {
-        const first = group[0]!;
-        if (
-          await new NativeTypeComparison(project.checker).compareDeclarations(
-            first.type,
-            candidate.type,
-            first.declaration.typeParameters ?? [],
-            declaration.typeParameters ?? [],
-          )
-        ) {
-          group.push(candidate);
-          matching = true;
-          break;
-        }
-      }
-      if (!matching) {
-        groups.push([candidate]);
-        buckets.set(key, groups);
-      }
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(candidate);
+      else buckets.set(key, [candidate]);
     }
   }
 
   const results: IDuplicateTypeResult[] = [];
-  for (const groups of buckets.values()) {
-    for (const group of groups) {
+  for (const bucket of buckets.values()) {
+    // A finding requires an authored definition and a differently named counterpart.
+    if (bucket.every(({ location }) => location.typeName === bucket[0]!.location.typeName)) continue;
+    const derived = new Set<ICandidate>();
+    for (const candidate of bucket) {
+      if (await isDerived(project, candidate)) derived.add(candidate);
+    }
+    if (derived.size === bucket.length) continue;
+
+    for (const group of await groupEquivalentTypes(project, bucket)) {
       if (group.length < 2) continue;
-      for (const candidate of group) {
-        if (await isDerived(project, candidate)) derived.add(candidate);
-      }
       const definitions = group.filter((candidate) => !derived.has(candidate));
       const sources: ICandidate[] = [];
       for (const candidate of group) {
