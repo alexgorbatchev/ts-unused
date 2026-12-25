@@ -1,9 +1,11 @@
 import path from "node:path";
 import {
   isFunctionDeclaration,
+  isFunctionLikeDeclaration,
   isReturnStatement,
   type FunctionDeclaration,
   type Node,
+  type ReturnStatement,
   type SourceFile,
 } from "typescript/ast";
 import { type Checker, type Type, TypeFlags, TypeFormatFlags } from "typescript/async";
@@ -20,6 +22,13 @@ export function* descendants(node: Node): Iterable<Node> {
   for (const child of node.childrenIter()) {
     yield child;
     yield* descendants(child);
+  }
+}
+
+function* ownReturns(node: Node): Iterable<ReturnStatement> {
+  for (const child of node.childrenIter()) {
+    if (isReturnStatement(child)) yield child;
+    else if (!isFunctionLikeDeclaration(child)) yield* ownReturns(child);
   }
 }
 
@@ -53,7 +62,7 @@ async function analyzeFunction(
   source: SourceFile,
   relativePath: string,
 ): Promise<INeverReturnedTypeResult[]> {
-  if (!func.name || !func.type) return [];
+  if (!func.name || !func.type || !func.body) return [];
 
   const annotated = await unwrapPromise(checker, await checker.getTypeAtLocation(func.type));
   if (!annotated.isUnionType()) return [];
@@ -61,13 +70,16 @@ async function analyzeFunction(
   if (branches.length < 2) return [];
 
   const expressions: Node[] = [];
-  for (const node of descendants(func)) {
-    if (isReturnStatement(node) && node.expression) expressions.push(node.expression);
+  let hasBareReturn = false;
+  for (const statement of ownReturns(func.body)) {
+    if (statement.expression) expressions.push(statement.expression);
+    else hasBareReturn = true;
   }
-  if (!expressions.length) return [];
+  if (!expressions.length && !hasBareReturn) return [];
 
-  const expressionTypes = await checker.getTypeAtLocation(expressions);
+  const expressionTypes = expressions.length ? await checker.getTypeAtLocation(expressions) : [];
   const returned = await Promise.all(expressionTypes.map((type) => unwrapPromise(checker, type)));
+  if (hasBareReturn) returned.push(await checker.getUndefinedType());
   const assignability = await Promise.all(
     returned.map((type) => Promise.all(branches.map((branch) => checker.isTypeAssignableTo(type, branch)))),
   );
@@ -110,7 +122,7 @@ async function analyzeFunction(
   return results;
 }
 
-/** Reports annotated union branches that are absent from every return expression. */
+/** Reports annotated union branches that are absent from every return statement. */
 export async function analyzeFunctionReturnTypes(
   checker: Checker,
   source: SourceFile,

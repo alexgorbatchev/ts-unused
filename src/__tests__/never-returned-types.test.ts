@@ -3,11 +3,60 @@ import { describe, expect, test } from "bun:test";
 import assert from "node:assert";
 import path from "node:path";
 import { analyzeProject } from "../analyzeProject";
+import { analyzeFunctionReturnTypes } from "../analyzeFunctionReturnTypes";
+import { fixProject } from "../fixProject";
 import { isTestFile } from "../isTestFile";
+import { commitFixProject, withNativeProject } from "./helpers";
 
 describe("Never-Returned Types Detection", () => {
   const fixturesDir = path.join(process.cwd(), "test-project");
   const tsConfigPath = path.join(fixturesDir, "tsconfig.json");
+
+  test("counts bare returns as undefined only in the function that owns them", async () => {
+    const code = `
+      function label(found: boolean): string | undefined {
+        if (!found) return;
+        return "Save";
+      }
+      async function asyncLabel(found: boolean): Promise<string | void> {
+        if (!found) return;
+        return "Save";
+      }
+      function onlyBare(): string | undefined {
+        return;
+      }
+      function outer(): string | number | undefined {
+        [1].map(n => { if (n) return; return n; });
+        return "Save";
+      }
+    `;
+    await withNativeProject({ "labels.ts": code }, async (project, root) => {
+      const source = await project.program.getSourceFile(path.join(root, "labels.ts"));
+      assert(source);
+      const findings = await analyzeFunctionReturnTypes(project.checker, source, root);
+      expect(findings.map((finding) => [finding.functionName, finding.neverReturnedType]).sort()).toEqual([
+        ["onlyBare", "string"],
+        ["outer", "number"],
+        ["outer", "undefined"],
+      ]);
+    });
+  });
+
+  test("fix keeps a bare return's undefined branch while removing an unused branch", async () => {
+    const code = `function label(found: boolean): string | number | undefined {
+  if (!found) return;
+  return "Save";
+}
+console.log(label(false), label(true));
+`;
+    await withNativeProject({ "labels.ts": code }, async (_project, root) => {
+      commitFixProject(root);
+      const result = await fixProject(path.join(root, "tsconfig.json"));
+      expect(result.errors).toEqual([]);
+      expect(result.fixedNeverReturnedTypes).toBe(1);
+      expect(await Bun.file(path.join(root, "labels.ts")).text()).toBe(code.replace(" | number", ""));
+    });
+  });
 
   test("detects union type branches that are never returned", async () => {
     const results = await analyzeProject(tsConfigPath, undefined, undefined, isTestFile);
