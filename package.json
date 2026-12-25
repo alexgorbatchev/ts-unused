@@ -27,7 +27,7 @@
   },
   "packageManager": "bun@1.4.3",
   "devDependencies": {
-    "@alexgorbatchev/typescript-ai-policy": "^14.0.1",
+    "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#c8c6d6552433d353c81bf44072d888decdb5ccec",
     "@types/bun": "^1.4.4",
     "@types/node": "^26.6.5",
     "@types/react": "19.3.0",

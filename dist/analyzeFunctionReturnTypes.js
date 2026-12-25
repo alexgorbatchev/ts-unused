@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isFunctionDeclaration, isReturnStatement, } from "typescript/ast";
+import { isFunctionDeclaration, isFunctionLikeDeclaration, isReturnStatement, } from "typescript/ast";
 import { TypeFlags, TypeFormatFlags } from "typescript/async";
 import { SEVERITY } from "./constants.js";
 const formatFlags = TypeFormatFlags.UseTypeOfFunction |
@@ -10,6 +10,14 @@ export function* descendants(node) {
     for (const child of node.childrenIter()) {
         yield child;
         yield* descendants(child);
+    }
+}
+function* ownReturns(node) {
+    for (const child of node.childrenIter()) {
+        if (isReturnStatement(child))
+            yield child;
+        else if (!isFunctionLikeDeclaration(child))
+            yield* ownReturns(child);
     }
 }
 export async function unwrapPromise(checker, type) {
@@ -37,7 +45,7 @@ async function getEnumName(checker, type) {
     return separator > 0 ? text.slice(0, separator) : undefined;
 }
 async function analyzeFunction(checker, func, source, relativePath) {
-    if (!func.name || !func.type)
+    if (!func.name || !func.type || !func.body)
         return [];
     const annotated = await unwrapPromise(checker, await checker.getTypeAtLocation(func.type));
     if (!annotated.isUnionType())
@@ -46,14 +54,19 @@ async function analyzeFunction(checker, func, source, relativePath) {
     if (branches.length < 2)
         return [];
     const expressions = [];
-    for (const node of descendants(func)) {
-        if (isReturnStatement(node) && node.expression)
-            expressions.push(node.expression);
+    let hasBareReturn = false;
+    for (const statement of ownReturns(func.body)) {
+        if (statement.expression)
+            expressions.push(statement.expression);
+        else
+            hasBareReturn = true;
     }
-    if (!expressions.length)
+    if (!expressions.length && !hasBareReturn)
         return [];
-    const expressionTypes = await checker.getTypeAtLocation(expressions);
+    const expressionTypes = expressions.length ? await checker.getTypeAtLocation(expressions) : [];
     const returned = await Promise.all(expressionTypes.map((type) => unwrapPromise(checker, type)));
+    if (hasBareReturn)
+        returned.push(await checker.getUndefinedType());
     const assignability = await Promise.all(returned.map((type) => Promise.all(branches.map((branch) => checker.isTypeAssignableTo(type, branch)))));
     // A return type compatible with the union as a whole can represent any of its branches.
     for (const [index, type] of returned.entries()) {
@@ -87,7 +100,7 @@ async function analyzeFunction(checker, func, source, relativePath) {
     }
     return results;
 }
-/** Reports annotated union branches that are absent from every return expression. */
+/** Reports annotated union branches that are absent from every return statement. */
 export async function analyzeFunctionReturnTypes(checker, source, tsConfigDir) {
     const relativePath = path.relative(tsConfigDir, source.fileName);
     const results = [];
