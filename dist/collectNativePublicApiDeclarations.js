@@ -1,6 +1,6 @@
 import { isFunctionLikeDeclaration, isSignatureDeclaration, isModuleBlock, isClassLikeDeclaration, isPrivateIdentifier, isTypeReferenceNode, isExpressionWithTypeArguments, isTypeQueryNode, isQualifiedName, isVariableDeclaration, isPropertyDeclaration, isParameterDeclaration, isImportTypeNode, isSourceFile, isExpression, SyntaxKind, } from "typescript/ast";
 import { ObjectFlags, SymbolFlags } from "typescript/async";
-import { getNativeExports } from "./getNativeExports.js";
+import { getNativeExportDeclarations } from "./getNativeExports.js";
 function addDeclaration(walker, declaration) {
     if (walker.files.has(declaration.getSourceFile().fileName))
         walker.declarations.add(declaration);
@@ -108,18 +108,7 @@ async function walkSignature(walker, node) {
         await walkSignature(walker, child);
 }
 export async function collectNativePublicApiDeclarations(project, entryPoints, projectFiles) {
-    const publicDeclarations = new Set();
-    const modules = new Set(entryPoints);
-    for (const module of modules) {
-        const exports = await getNativeExports(project, module);
-        for (const declarations of exports.values()) {
-            for (const declaration of declarations) {
-                publicDeclarations.add(declaration);
-                if (isSourceFile(declaration))
-                    modules.add(declaration);
-            }
-        }
-    }
+    const publicDeclarations = await getNativeExportDeclarations(project, entryPoints);
     const walker = {
         project,
         files: new Set(projectFiles.map((source) => source.fileName)),

@@ -6,6 +6,6 @@ export interface ICheckExportOptions {
     /** Declarations exported from package entry points in package mode */
     publicDeclarations?: Set<Node>;
     findReferences: (declaration: Node) => Node[] | Promise<Node[]>;
-    wholeNamespaceImporters?: (file: SourceFile) => readonly string[];
+    wholeNamespaceImporters?: ReadonlySet<string>;
 }
 export declare function checkExportUsage(exportName: string, declarations: readonly Node[], sourceFile: SourceFile, tsConfigDir: string, classifyUsageSource: ClassifyUsageSourceFn, options: ICheckExportOptions): Promise<IUnusedExportResult | null>;

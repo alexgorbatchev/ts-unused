@@ -1,4 +1,4 @@
-import { isExportAssignment, isFunctionDeclaration, isIdentifier } from "typescript/ast";
+import { isExportAssignment, isFunctionDeclaration, isIdentifier, isSourceFile, } from "typescript/ast";
 import { SymbolFlags } from "typescript/async";
 export async function resolveNativeExport(project, symbol) {
     const resolved = symbol.flags & SymbolFlags.Alias ? await project.checker.getAliasedSymbol(symbol) : symbol;
@@ -22,4 +22,22 @@ export async function getNativeExports(project, sourceFile) {
     // Preserve the declaration ordering of the previous binder, which visited functions first.
     entries.sort((left, right) => Number(right.hoisted) - Number(left.hoisted));
     return new Map(entries.map(({ name, declarations }) => [name, declarations]));
+}
+/** Follow the module's visible exports, including nested namespace re-exports. */
+export async function getNativeExportDeclarations(project, entryPoints, files) {
+    const declarations = new Set();
+    const modules = new Set(entryPoints);
+    for (const module of modules) {
+        const exports = await getNativeExports(project, module);
+        for (const nodes of exports.values()) {
+            for (const node of nodes) {
+                if (files && !files.has(node.getSourceFile().fileName))
+                    continue;
+                declarations.add(node);
+                if (isSourceFile(node))
+                    modules.add(node);
+            }
+        }
+    }
+    return declarations;
 }

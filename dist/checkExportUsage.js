@@ -103,7 +103,7 @@ export async function checkExportUsage(exportName, declarations, sourceFile, tsC
     let testReferences = 0;
     const usageFiles = [
         ...classifyExportReferences(await findReferences(firstDeclaration)).usages.map((reference) => reference.getSourceFile().fileName),
-        ...(wholeNamespaceImporters?.(sourceFile) ?? []),
+        ...(wholeNamespaceImporters ?? []),
     ];
     for (const usageFile of usageFiles) {
         const usageSource = classifyUsageSource(usageFile);
