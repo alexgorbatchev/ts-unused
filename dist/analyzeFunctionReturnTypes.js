@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isFunctionDeclaration, isFunctionLikeDeclaration, isReturnStatement, } from "typescript/ast";
+import { NodeFlags, isFunctionDeclaration, isFunctionLikeDeclaration, isReturnStatement, } from "typescript/ast";
 import { TypeFlags, TypeFormatFlags } from "typescript/async";
 import { SEVERITY } from "./constants.js";
 const formatFlags = TypeFormatFlags.UseTypeOfFunction |
@@ -65,7 +65,7 @@ async function analyzeFunction(checker, func, source, relativePath) {
         return [];
     const expressionTypes = expressions.length ? await checker.getTypeAtLocation(expressions) : [];
     const returned = await Promise.all(expressionTypes.map((type) => unwrapPromise(checker, type)));
-    if (hasBareReturn)
+    if (hasBareReturn || func.flags & NodeFlags.HasImplicitReturn)
         returned.push(await checker.getUndefinedType());
     const assignability = await Promise.all(returned.map((type) => Promise.all(branches.map((branch) => checker.isTypeAssignableTo(type, branch)))));
     // A return type compatible with the union as a whole can represent any of its branches.
@@ -100,7 +100,7 @@ async function analyzeFunction(checker, func, source, relativePath) {
     }
     return results;
 }
-/** Reports annotated union branches that are absent from every return statement. */
+/** Reports annotated union branches absent from explicit and implicit returns. */
 export async function analyzeFunctionReturnTypes(checker, source, tsConfigDir) {
     const relativePath = path.relative(tsConfigDir, source.fileName);
     const results = [];
