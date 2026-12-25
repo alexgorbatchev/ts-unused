@@ -58,6 +58,55 @@ console.log(label(false), label(true));
     });
   });
 
+  test("keeps implicit undefined only for functions that can fall through", async () => {
+    const code = `
+      function label(ids: string[], target: string): string | undefined {
+        for (const id of ids) {
+          if (id === target) return id;
+        }
+      }
+      async function asyncLabel(found: boolean): Promise<string | undefined> {
+        if (found) return "Save";
+      }
+      function requiredLabel(found: boolean): string | undefined {
+        if (found) return "Save";
+        throw new Error("Missing label");
+      }
+      function outer(): string | undefined {
+        function nested(found: boolean): string | undefined {
+          if (found) return "Save";
+        }
+        return nested(true) ?? "Fallback";
+      }
+    `;
+    await withNativeProject({ "labels.ts": code }, async (project, root) => {
+      const source = await project.program.getSourceFile(path.join(root, "labels.ts"));
+      assert(source);
+      const findings = await analyzeFunctionReturnTypes(project.checker, source, root);
+      expect(findings.map((finding) => [finding.functionName, finding.neverReturnedType]).sort()).toEqual([
+        ["outer", "undefined"],
+        ["requiredLabel", "undefined"],
+      ]);
+    });
+  });
+
+  test("fix preserves implicit undefined when narrowing a lookup result", async () => {
+    const code = `function findLabel(ids: string[], target: string): string | number | undefined {
+  for (const id of ids) {
+    if (id === target) return id;
+  }
+}
+console.log(findLabel([], "x"));
+`;
+    await withNativeProject({ "labels.ts": code }, async (_project, root) => {
+      commitFixProject(root);
+      const result = await fixProject(path.join(root, "tsconfig.json"));
+      expect(result.errors).toEqual([]);
+      expect(result.fixedNeverReturnedTypes).toBe(1);
+      expect(await Bun.file(path.join(root, "labels.ts")).text()).toBe(code.replace(" | number", ""));
+    });
+  });
+
   test("detects union type branches that are never returned", async () => {
     const results = await analyzeProject(tsConfigPath, undefined, undefined, isTestFile);
 

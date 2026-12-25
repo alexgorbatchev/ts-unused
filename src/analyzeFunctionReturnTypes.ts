@@ -1,5 +1,6 @@
 import path from "node:path";
 import {
+  NodeFlags,
   isFunctionDeclaration,
   isFunctionLikeDeclaration,
   isReturnStatement,
@@ -79,7 +80,7 @@ async function analyzeFunction(
 
   const expressionTypes = expressions.length ? await checker.getTypeAtLocation(expressions) : [];
   const returned = await Promise.all(expressionTypes.map((type) => unwrapPromise(checker, type)));
-  if (hasBareReturn) returned.push(await checker.getUndefinedType());
+  if (hasBareReturn || func.flags & NodeFlags.HasImplicitReturn) returned.push(await checker.getUndefinedType());
   const assignability = await Promise.all(
     returned.map((type) => Promise.all(branches.map((branch) => checker.isTypeAssignableTo(type, branch)))),
   );
@@ -122,7 +123,7 @@ async function analyzeFunction(
   return results;
 }
 
-/** Reports annotated union branches that are absent from every return statement. */
+/** Reports annotated union branches absent from explicit and implicit returns. */
 export async function analyzeFunctionReturnTypes(
   checker: Checker,
   source: SourceFile,
