@@ -20,7 +20,7 @@ import {
   type ModifierLike,
 } from "typescript/ast";
 import { ObjectFlags, type Project, type Symbol, SymbolFlags, type Type } from "typescript/async";
-import { getNativeExports } from "./getNativeExports.js";
+import { getNativeExportDeclarations } from "./getNativeExports.js";
 
 interface IPackageApi {
   publicDeclarations: Set<Node>;
@@ -154,17 +154,7 @@ export async function collectNativePublicApiDeclarations(
   entryPoints: SourceFile[],
   projectFiles: SourceFile[],
 ): Promise<IPackageApi> {
-  const publicDeclarations = new Set<Node>();
-  const modules = new Set(entryPoints);
-  for (const module of modules) {
-    const exports = await getNativeExports(project, module);
-    for (const declarations of exports.values()) {
-      for (const declaration of declarations) {
-        publicDeclarations.add(declaration);
-        if (isSourceFile(declaration)) modules.add(declaration);
-      }
-    }
-  }
+  const publicDeclarations = await getNativeExportDeclarations(project, entryPoints);
   const walker: IPublicApiWalker = {
     project,
     files: new Set(projectFiles.map((source) => source.fileName)),

@@ -175,11 +175,12 @@ export async function analyzeSnapshot(
     }
     if (analyzeExports) {
       const findReferences = (declaration: Node) => findNativeReferenceNodes(project, declaration);
-      const specialImports = await findNativeSpecialImports(project, new Set(targetFiles.map((file) => file.fileName)));
+      // Even a single-file check can reach its target through a different module's namespace.
+      const specialImports = await findNativeSpecialImports(
+        project,
+        new Set(projectFiles.map((file) => file.fileName)),
+      );
       sideEffectImports = specialImports.sideEffects;
-      const wholeNamespaceImporters = (file: SourceFile) => [
-        ...(specialImports.wholeNamespaces.get(file.fileName) ?? []),
-      ];
       const usedImports =
         targetFiles.length > 1 ? await findNativeUsedImports(project, classifyUsageSource) : undefined;
       for (const sourceFile of targetFiles) {
@@ -207,7 +208,7 @@ export async function analyzeSnapshot(
             {
               ...exportCheckOptions,
               findReferences,
-              wholeNamespaceImporters,
+              wholeNamespaceImporters: first && specialImports.wholeNamespaces.get(first),
               publicDeclarations: packageApi?.publicDeclarations,
             },
           );

@@ -28,7 +28,7 @@ export interface ICheckExportOptions {
   /** Declarations exported from package entry points in package mode */
   publicDeclarations?: Set<Node>;
   findReferences: (declaration: Node) => Node[] | Promise<Node[]>;
-  wholeNamespaceImporters?: (file: SourceFile) => readonly string[];
+  wholeNamespaceImporters?: ReadonlySet<string>;
 }
 
 function getExportKind(declaration: Node): ExportKind {
@@ -158,7 +158,7 @@ export async function checkExportUsage(
     ...classifyExportReferences(await findReferences(firstDeclaration)).usages.map(
       (reference) => reference.getSourceFile().fileName,
     ),
-    ...(wholeNamespaceImporters?.(sourceFile) ?? []),
+    ...(wholeNamespaceImporters ?? []),
   ];
   for (const usageFile of usageFiles) {
     const usageSource = classifyUsageSource(usageFile);

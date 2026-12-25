@@ -39,6 +39,44 @@ async function typecheck(): Promise<string> {
 }
 
 describe("named re-exports outside package mode", () => {
+  test("using a whole namespace keeps just the forwarded declarations, including in a single-file check", async () => {
+    const tsConfigPath = await createFixProject(projectDir, {
+      "source.ts": "export const chat = 1; export const hidden = 2;\n",
+      "barrel.ts": 'export { chat as demo } from "./source";\n',
+      "index.ts": 'export { demo as assistant } from "./barrel"; export const home = 3;\n',
+      "consumer.ts": 'import * as home from "./index"; console.log({ ...home });\n',
+    });
+
+    expect(await findUnusedExports(tsConfigPath)).toEqual(["source.ts:hidden"]);
+    const result = await analyzeProject(tsConfigPath, undefined, path.join(projectDir, "source.ts"));
+    expect(result.unusedExports.map((item) => item.exportName)).toEqual(["hidden"]);
+  });
+
+  test("a namespace used only in tests retains the importer's classification through a star re-export", async () => {
+    const tsConfigPath = await createFixProject(projectDir, {
+      "source.ts": "export const visible = 1; export default function hidden() {}\n",
+      "barrel.ts": 'export * from "./source";\n',
+      "consumer.test.ts": 'import * as home from "./barrel"; console.log(home);\n',
+    });
+
+    const result = await analyzeProject(tsConfigPath);
+    expect(result.unusedExports.find((item) => item.exportName === "visible")?.onlyUsedInTests).toBe(true);
+    expect(result.unusedExports.find((item) => item.exportName === "default")?.onlyUsedInTests).toBe(false);
+    expect(result.unusedExports).toHaveLength(2);
+  });
+
+  test("follows nested namespaces without making member access count as a whole import", async () => {
+    const tsConfigPath = await createFixProject(projectDir, {
+      "source.ts": "export const chat = 1; export const hidden = 2; export const other = 3;\n",
+      "barrel.ts": 'export { chat } from "./source";\n',
+      "index.ts": 'export * as ui from "./barrel";\n',
+      "consumer.ts": 'import * as home from "./index"; console.log(home);\n',
+      "other.ts": 'import * as items from "./source"; console.log(items.other);\n',
+    });
+
+    expect(await findUnusedExports(tsConfigPath)).toEqual(["source.ts:hidden"]);
+  });
+
   test("do not count as usage on their own", async () => {
     const tsConfigPath = await createFixProject(projectDir, {
       "source.ts": SOURCE_FILE,
