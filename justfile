@@ -17,20 +17,20 @@ run-ai *args:
 
 fmt:
     just --fmt
-    bun run oxfmt .
+    bun fmt --no-script .
 
 fmt-check:
     just --fmt --check
-    bun run oxfmt --check .
+    bun fmt --no-script --check .
 
 lint:
-    bun run oxlint --deny-warnings .
+    bun lint --no-script --deny-warnings .
 
 fix: fmt
     bun run typescript-ai-policy fix-semantic src
 
 typecheck:
-    bun run tsc --noEmit
+    bun check --no-script
 
 unused:
     bun src/cli.ts check tsconfig.json

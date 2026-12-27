@@ -27,13 +27,11 @@
   },
   "packageManager": "bun@1.5.0",
   "devDependencies": {
-    "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#bbc0d8e456b66dd39d15f2058bf1897940d5ce83",
+    "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#c89246c09538b25e177d9184fa3a92d932f66615",
     "@types/bun": "~1.5.0",
     "@types/node": "^26.6.12",
     "@types/react": "19.3.4",
-    "@types/yargs": "17.0.35",
-    "oxfmt": "^0.84.0",
-    "oxlint": "^1.99.0"
+    "@types/yargs": "17.0.35"
   },
   "dependencies": {
     "typescript": "7.1.2",

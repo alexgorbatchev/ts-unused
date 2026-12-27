@@ -78,7 +78,7 @@ A CLI tool that analyzes TypeScript projects to find unused exports and unused p
 
 ## Installation
 
-Requires Node.js 22.18 or newer in the 22.x series, or 23.6 and newer (`^22.18.0 || >=23.6.0`). The installed package is also tested with Bun 1.4.3.
+Requires Node.js 22.18 or newer in the 22.x series, or 23.6 and newer (`^22.18.0 || >=23.6.0`). The installed package is also tested with Bun 1.5.0.
 
 For applications that reuse a failed configuration module in one process, see the [module cache and Node.js version guidance](#configuration-module-caching).
 
